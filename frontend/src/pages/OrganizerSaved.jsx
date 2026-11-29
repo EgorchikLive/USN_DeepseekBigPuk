@@ -14,8 +14,8 @@ export default function OrganizerSaved() {
           <div className="organizer-saved-circle">✓</div>
           <h1>Сценарий сохранён</h1>
           <div className="organizer-saved-list">
-            <span>✓ <b>Сценарий сохранён в текущей сессии браузера</b></span>
-            <span>✓ <b>Вы можете вернуться к сетке и продолжить работу</b></span>
+            <span>✓ <b>Решение сохранено в сервисе организатора</b></span>
+            <span>✓ <b>Его можно открыть снова на странице турнира</b></span>
           </div>
           <button className="primary-button" onClick={() => navigate('/organizer/tournaments')}>Вернуться к турнирам</button>
         </section>
@@ -26,6 +26,7 @@ export default function OrganizerSaved() {
               tournament: location.state?.tournament,
               mapData: location.state?.mapData,
               aiResult: location.state?.aiResult,
+              allocation: location.state?.allocation,
               selectedSlot: location.state?.selectedSlot,
               selectedSlotId: location.state?.selectedSlotId,
               assignmentOverrides: location.state?.assignmentOverrides,

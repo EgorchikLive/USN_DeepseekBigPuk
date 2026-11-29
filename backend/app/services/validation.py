@@ -1,11 +1,15 @@
 from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models.registration import UserRegistration
 from app.schemas.registration import RegistrationCreate
 
 
 def validate_registration(
     data: RegistrationCreate,
     competition: dict,
-    registrations: dict,
+    registrations: Session,
 ):
     if (
         data.current_role == "Adviser"
@@ -23,10 +27,14 @@ def validate_registration(
         )
 
     if data.linked_participant_id:
-        player_found = any(
-            reg.linked_participant_id == data.linked_participant_id
-            and reg.current_role == "Player"
-            for reg in registrations.values()
+        player_found = registrations.scalar(
+            select(UserRegistration.id)
+            .where(
+                UserRegistration.competition_id == data.competition_id,
+                UserRegistration.linked_participant_id == data.linked_participant_id,
+                UserRegistration.current_role == "Player",
+            )
+            .limit(1)
         )
         if not player_found:
             raise HTTPException(

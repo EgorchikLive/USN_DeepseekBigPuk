@@ -11,11 +11,46 @@ and `Оценки КС` sheets. The API exposes tournament lists and schedules u
 `/api/v1/spreadsheet/tournaments`; judge responses are available under
 `/api/v1/spreadsheet/applications`.
 
-The organizer's LLM request contains schedule counts and aggregated rating
-statistics only. It does not include judge names, contact details, or response
-text. The workbook does not define the required number of judges per slot, so
-the assistant reports assignments and missing assignments without claiming a
-staffing deficit.
+The organizer's rule-based proposal uses the staffing rules currently encoded
+for each format and the per-judge collegium ratings. Rating `1` is treated as
+the strongest score, per organizer confirmation. Final slots are processed
+first; overlapping slots cannot share a judge, explicit availability intervals
+must intersect the slot, and recognized club/company matches are excluded.
+Multi-day availability is not guessed when an individual slot has no date.
+Proposals are drafts and are not written back to the source spreadsheet.
+
+`POST /api/v1/allocation/propose` calculates a proposal without calling an LLM.
+`POST /api/v1/allocate` also returns this deterministic proposal alongside the
+LLM analysis. The LLM request contains schedule counts and aggregated rating
+statistics only; it does not include judge IDs, contact details, or response
+text.
+
+Registrations are stored in SQLAlchemy using `DATABASE_URL`; Alembic migrations
+are in `backend/alembic/versions`. The default local database is SQLite.
+Organizer drafts (manual slot overrides and the generated proposal) are also
+stored per tournament and can be reopened from the organizer dashboard.
+
+## Run the full stack with Docker Compose
+
+Create a root `.env` file (never commit it) with:
+
+```env
+POSTGRES_PASSWORD=<URL-safe-database-password>
+YANDEX_API_KEY=
+YANDEX_FOLDER_ID=
+```
+
+Then start the stack:
+
+```bash
+docker compose up --build
+```
+
+Compose applies database migrations before starting the API. Open the frontend
+at `http://localhost:5173`, the API at `http://localhost:8000/docs`, and the
+optional Adminer UI at `http://localhost:8080`. Set the Yandex variables in the
+root `.env` to enable LLM explanations; deterministic proposals do not require
+LLM credentials.
 
 Install backend dependencies from `backend/requirements.txt`. The workbook
 parser requires Python 3.12-compatible dependencies, including `openpyxl`.
@@ -55,7 +90,10 @@ VITE_API_BASE_URL=https://api.example.com/api/v1
 | `GET /spreadsheet/applications/{application_id}` | Один ответ судьи |
 | `POST /registration/check-email` | Запрос `{ "email": "...", "competition_id": "..." }`; ответ содержит `exists` и, при наличии, `registration` |
 | `POST /registration/` | Создание/обновление регистрации; см. схему `RegistrationCreate` в backend |
-| `POST /allocate` | Запрос с `tournament_id`, `action` (`analyze` или `recalculate`) и необязательным `selected_slot_id`; ответ содержит `justification` и `summary` |
+| `POST /allocation/propose` | Детерминированное черновое распределение; не требует LLM |
+| `POST /allocate` | Запрос с `tournament_id`, `action` (`analyze` или `recalculate`) и необязательным `selected_slot_id`; ответ содержит `allocation`, `justification` и `summary` |
+| `GET /allocation/{tournament_id}/decisions` | Загружает сохранённый черновик организатора |
+| `PUT /allocation/{tournament_id}/decisions` | Сохраняет ручные назначения и предложение распределителя |
 
 Префикс `/api/v1` добавляется в `VITE_API_BASE_URL`, поэтому в таблице он не
 повторяется. В приложении вызовы данных таблицы собраны в
@@ -113,6 +151,13 @@ Django. Функция вызывается из `backend/app/api/endpoints/regi
 в `django_sync.py`. Сам frontend при этом продолжит обращаться к FastAPI.
 
 ### Запуск и проверка
+
+Для хранения регистраций настройте `DATABASE_URL` в `backend/.env`; затем
+примените миграции из каталога `backend`:
+
+```bash
+alembic upgrade head
+```
 
 После изменения переменных окружения перезапустите соответствующий процесс:
 

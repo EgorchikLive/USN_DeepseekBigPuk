@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { AlertTriangle, CalendarDays, RefreshCw } from 'lucide-react';
 import { Button } from '../components/UI';
@@ -41,13 +41,14 @@ export default function OrganizerDashboard() {
   const tournament = loadingTournament ? null : sourceState.tournament;
   const tournamentError = loadingTournament ? '' : sourceState.error;
   const [scenarios, setScenarios] = useState({});
-  const initialScenario = {
+  const initialScenario = useMemo(() => ({
     selectedSlotId: location.state?.selectedSlotId || location.state?.selectedSlot?.id || '',
     aiResult: location.state?.aiResult || null,
+    allocation: location.state?.allocation || null,
     assignmentOverrides: location.state?.assignmentOverrides || {},
-  };
+  }), [location.state]);
   const scenario = scenarios[competitionId] || initialScenario;
-  const { selectedSlotId, aiResult, assignmentOverrides } = scenario;
+  const { selectedSlotId, aiResult, allocation, assignmentOverrides } = scenario;
   const [loadingAnalysis, setLoadingAnalysis] = useState(false);
   const [analysisErrorState, setAnalysisErrorState] = useState({
     tournamentId: null,
@@ -124,21 +125,55 @@ export default function OrganizerDashboard() {
           });
         }
       });
+    apiClient.get(
+      `/allocation/${encodeURIComponent(competitionId)}/decisions`,
+    )
+      .then(({ data }) => {
+        if (active && data.decision) {
+          setScenarios(current => ({
+            ...current,
+            [competitionId]: {
+              ...(current[competitionId] || initialScenario),
+              assignmentOverrides: data.decision.assignments || {},
+              allocation: data.decision.allocation || null,
+            },
+          }));
+        }
+      })
+      .catch(error => {
+        if (active) {
+          setAnalysisErrorState({
+            tournamentId: competitionId,
+            error: getSpreadsheetError(error),
+          });
+        }
+      });
 
     return () => { active = false; };
-  }, [competitionId]);
+  }, [competitionId, initialScenario]);
 
   const schedule = (tournament?.schedule || []).map(slot => {
-    const judgeIds = assignmentOverrides[slot.id] || slot.judge_ids || [];
+    const proposal = allocation?.slots.find(item => item.slot_id === slot.id);
+    const proposedJudgeIds = proposal
+      ? [
+          ...Object.values(proposal.panels).flatMap(panel => panel.judge_ids),
+          ...(proposal.reserve.judge_id ? [proposal.reserve.judge_id] : []),
+        ]
+      : slot.judge_ids || [];
+    const judgeIds = assignmentOverrides[slot.id] || proposedJudgeIds;
     return {
       ...slot,
       judge_ids: judgeIds,
       assigned_judge_count: judgeIds.length,
     };
   });
+  const firstProblemSlotId = allocation?.slots.find(
+    slot => slot.status === 'needs_review',
+  )?.slot_id;
   const activeSlotId = schedule.some(slot => slot.id === selectedSlotId)
     ? selectedSlotId
-    : schedule.find(slot => slot.match_count > 0)?.id
+    : firstProblemSlotId
+    || schedule.find(slot => slot.match_count > 0)?.id
     || schedule[0]?.id
     || '';
   const selectedSlot = schedule.find(slot => slot.id === activeSlotId) || null;
@@ -194,8 +229,13 @@ export default function OrganizerDashboard() {
   const handleAllocate = async (action = 'analyze') => {
     setLoadingAnalysis(true);
     setAnalysisErrorState({ tournamentId: competitionId, error: '' });
-    updateScenario({ aiResult: null });
+    updateScenario({ aiResult: null, allocation: null });
     try {
+      const { data: proposal } = await apiClient.post('/allocation/propose', {
+        tournament_id: competitionId,
+        action,
+      });
+      updateScenario({ allocation: proposal });
       const { data } = await apiClient.post('/allocate', {
         tournament_id: competitionId,
         action,
@@ -212,31 +252,30 @@ export default function OrganizerDashboard() {
     }
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     setIsSaving(true);
     try {
-      window.sessionStorage.setItem(
-        'usn-organizer-allocation',
-        JSON.stringify({
-          tournamentId: competitionId,
-          selectedSlotId: activeSlotId,
-          aiResult,
-          assignmentOverrides,
-        }),
+      await apiClient.put(
+        `/allocation/${encodeURIComponent(competitionId)}/decisions`,
+        {
+          assignments: assignmentOverrides,
+          allocation,
+        },
       );
       navigate(`/organizer/tournaments/${competitionId}/saved`, {
         state: {
           tournament,
           selectedSlotId: activeSlotId,
           aiResult,
+          allocation,
           assignmentOverrides,
           returnTo: location.pathname,
         },
       });
-    } catch {
+    } catch (error) {
       setAnalysisErrorState({
         tournamentId: competitionId,
-        error: 'Не удалось сохранить сценарий в текущей сессии браузера.',
+        error: getSpreadsheetError(error),
       });
     } finally {
       setIsSaving(false);
@@ -297,7 +336,7 @@ export default function OrganizerDashboard() {
           </section>
 
           <section className="organizer-legend">
-            <span><i className="assigned" /> Есть назначения из таблицы</span>
+            <span><i className="assigned" /> Есть назначения или предложение</span>
             <span><i className="unassigned" /> Назначений нет</span>
             <span><i className="selected" /> Выбранный слот</span>
           </section>
@@ -398,7 +437,7 @@ export default function OrganizerDashboard() {
               </div>
 
               <p className="organizer-local-note">
-                Изменения — только в локальном сценарии; в таблицу они не записываются.
+                Нажмите «Сохранить сценарий», чтобы сохранить решение в сервисе. В Google Sheets оно не записывается.
               </p>
 
               {selectedSlot ? (
@@ -451,7 +490,7 @@ export default function OrganizerDashboard() {
                         })}
                       </div>
                     ) : (
-                      <p className="organizer-empty-roster">В источнике назначений на этот слот нет.</p>
+                      <p className="organizer-empty-roster">Для слота пока нет предложенных назначений.</p>
                     )}
                   </section>
 
@@ -579,6 +618,52 @@ export default function OrganizerDashboard() {
                   )}
                 </div>
               </div>
+
+              {allocation && (() => {
+                const proposedSlot = allocation.slots.find(
+                  slot => slot.slot_id === activeSlotId,
+                );
+                if (!proposedSlot) return null;
+                return (
+                  <div className="organizer-ai-explanation">
+                    <h4>Черновое распределение по правилам</h4>
+                    <p className="organizer-ai-summary">
+                      Оценка 1 — лучшая. В слоте: {proposedSlot.time}; статус: {proposedSlot.status === 'proposed' ? 'предложение укомплектовано' : 'нужна проверка'}.
+                    </p>
+                    {Object.entries(proposedSlot.panels).map(([panel, details]) => (
+                      <div className="organizer-ai-summary" key={panel}>
+                        <b>{details.title}</b>: {details.judge_ids.join(', ') || 'нет назначений'}
+                        {details.shortage > 0 && (
+                          <span> · не хватает {details.shortage}</span>
+                        )}
+                        {proposedSlot.suggestions[panel]?.length > 0 && (
+                          <small>
+                            {' '}Варианты: {proposedSlot.suggestions[panel]
+                              .map(candidate => `${candidate.judge_id} — ${candidate.reason}`)
+                              .join(' ')}
+                          </small>
+                        )}
+                      </div>
+                    ))}
+                    <p className="organizer-ai-summary">
+                      Резерв: {proposedSlot.reserve.judge_id || 'не найден'}.
+                      {' '}Подтвердите предложения вручную; Google Sheets не изменяется.
+                    </p>
+                    {proposedSlot.suggestions.reserve?.length > 0 && (
+                      <p className="organizer-ai-summary">
+                        Варианты для резерва: {proposedSlot.suggestions.reserve
+                          .map(candidate => `${candidate.judge_id} — ${candidate.reason}`)
+                          .join(' ')}
+                      </p>
+                    )}
+                    <p className="organizer-ai-summary">
+                      Сравнение с ручной расстановкой: совпадений — {proposedSlot.comparison?.retained_judge_ids?.length || 0};
+                      {' '}новых кандидатов — {proposedSlot.comparison?.proposed_only_judge_ids?.length || 0};
+                      {' '}ручных назначений вне предложения — {proposedSlot.comparison?.manual_only_judge_ids?.length || 0}.
+                    </p>
+                  </div>
+                );
+              })()}
 
               <div className="organizer-assistant-actions">
                 <Button

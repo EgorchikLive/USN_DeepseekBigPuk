@@ -1,69 +1,54 @@
-# # docker-compose.yml
-# version: '3.8'
-
-# services:
-#   db:
-#     image: postgres:15-alpine
-#     container_name: usn_postgres
-#     environment:
-#       POSTGRES_USER: postgres
-#       POSTGRES_PASSWORD: postgrespassword
-#       POSTGRES_DB: usn_db
-#     ports:
-#       - "5432:5432"
-#     volumes:
-#       - postgres_data:/var/lib/postgresql/data
-#     restart: always
-
-#   backend:
-#     build: ./backend
-#     container_name: usn_backend
-#     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
-#     volumes:
-#       - ./backend:/app
-#     ports:
-#       - "8000:8000"
-#     environment:
-#       - DATABASE_URL=postgresql://postgres:postgrespassword@db:5432/usn_db
-#       - OPENAI_API_KEY=ваш_ключ_если_есть
-#     depends_on:
-#       - db
-#     restart: always
-
-#   pgadmin:
-#     image: dpage/pgadmin4
-#     container_name: usn_pgadmin
-#     environment:
-#       PGADMIN_DEFAULT_EMAIL: admin@admin.com
-#       PGADMIN_DEFAULT_PASSWORD: admin
-#     ports:
-#       - "5050:80"
-#     depends_on:
-#       - db
-
-# volumes:
-#   postgres_data:
-
-version: '3.8'
-
 services:
   db:
     image: postgres:16-alpine
-    container_name: usn_postgres
     environment:
       POSTGRES_USER: usn_user
-      POSTGRES_PASSWORD: usn_password
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in root .env}
       POSTGRES_DB: usn_db
     ports:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U usn_user -d usn_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgresql+psycopg2://usn_user:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in root .env}@db:5432/usn_db
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      USN_SPREADSHEET_ID: ${USN_SPREADSHEET_ID:-1Un-L9XztvhbszdjqNG3Ej4NAcmiBD2ph1ZTtH5n4sEI}
+      YANDEX_API_KEY: ${YANDEX_API_KEY:-}
+      YANDEX_FOLDER_ID: ${YANDEX_FOLDER_ID:-}
+      LLM_PROVIDER: ${LLM_PROVIDER:-yandex}
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000/api/v1}
+    ports:
+      - "5173:80"
+    depends_on:
+      - backend
 
   adminer:
     image: adminer
     restart: always
     ports:
       - "8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
 
 volumes:
   postgres_data:

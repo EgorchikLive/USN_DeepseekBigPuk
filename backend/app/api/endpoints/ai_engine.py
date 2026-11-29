@@ -1,9 +1,15 @@
 import uuid
-from typing import Literal
+from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
+from app.core.database import get_db
+from app.services.allocator import allocate_tournament
+from app.models.organizer_decision import OrganizerDecision
 from app.services.llm_assistant import (
     LLMNotConfiguredError,
     LLMServiceError,
@@ -23,24 +29,100 @@ class AllocationRequest(BaseModel):
     selected_slot_id: str | None = None
 
 
-@router.post("/allocate")
-async def run_allocation(request: AllocationRequest):
+class OrganizerDecisionRequest(BaseModel):
+    assignments: dict[str, list[str]] = Field(default_factory=dict)
+    allocation: dict | None = None
+
+
+async def _get_tournament(
+    tournament_id: str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
     try:
         data = await get_spreadsheet_data()
     except SpreadsheetDataError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     tournament = next(
-        (
-            item
-            for item in data["tournaments"]
-            if item["id"] == request.tournament_id
-        ),
+        (item for item in data["tournaments"] if item["id"] == tournament_id),
         None,
     )
     if tournament is None:
         raise HTTPException(status_code=404, detail="Турнир не найден в таблице.")
+    return data, tournament
 
+
+@router.post("/allocation/propose")
+async def propose_allocation(request: AllocationRequest):
+    data, tournament = await _get_tournament(request.tournament_id)
+    return allocate_tournament(
+        tournament,
+        data.get("ratings_by_judge", {}),
+    )
+
+
+@router.get("/allocation/{tournament_id}/decisions")
+async def get_organizer_decision(
+    tournament_id: str,
+    db: Session = Depends(get_db),
+):
+    await _get_tournament(tournament_id)
+    decision = db.scalar(
+        select(OrganizerDecision).where(
+            OrganizerDecision.tournament_id == tournament_id
+        )
+    )
+    return {"decision": decision.to_dict() if decision else None}
+
+
+@router.put("/allocation/{tournament_id}/decisions")
+async def save_organizer_decision(
+    tournament_id: str,
+    request: OrganizerDecisionRequest,
+    db: Session = Depends(get_db),
+):
+    _, tournament = await _get_tournament(tournament_id)
+    known_slot_ids = {
+        slot["id"] for slot in tournament.get("schedule", [])
+    }
+    unknown_slot_ids = set(request.assignments) - known_slot_ids
+    if unknown_slot_ids:
+        raise HTTPException(
+            status_code=422,
+            detail="В решении указаны слоты, отсутствующие в расписании.",
+        )
+
+    decision = db.scalar(
+        select(OrganizerDecision).where(
+            OrganizerDecision.tournament_id == tournament_id
+        )
+    )
+    if decision is None:
+        decision = OrganizerDecision(tournament_id=tournament_id)
+        db.add(decision)
+
+    decision.assignments = request.assignments
+    decision.allocation = request.allocation
+    decision.status = "draft"
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Решение по турниру уже изменено другим организатором.",
+        ) from exc
+    db.refresh(decision)
+    return {"decision": decision.to_dict()}
+
+
+@router.post("/allocate")
+async def run_allocation(request: AllocationRequest):
+    data, tournament = await _get_tournament(request.tournament_id)
+
+    allocation = allocate_tournament(
+        tournament,
+        data.get("ratings_by_judge", {}),
+    )
     matrix = [
         {
             "slot_id": slot["id"],
@@ -96,5 +178,6 @@ async def run_allocation(request: AllocationRequest):
         "analysis_id": str(uuid.uuid4()),
         "matrix": matrix,
         "summary": summary,
+        "allocation": allocation,
         "justification": analysis,
     }

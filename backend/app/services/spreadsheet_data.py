@@ -31,6 +31,7 @@ class SpreadsheetDataError(Exception):
 
 _TIME_RANGE = re.compile(r"(\d{1,2}:\d{2})\s*[-–—]\s*(\d{1,2}:\d{2})")
 _JUDGE_ID = re.compile(r"\bJUDGE_[A-Z0-9_-]+\b", re.IGNORECASE)
+_COLLEGIUM_KEYS = ("hiring", "negotiating", "trusting")
 _NUMERIC_DATE = re.compile(r"\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b")
 _RUSSIAN_DATE = re.compile(
     r"\b(\d{1,2})\s+"
@@ -128,11 +129,21 @@ def _parse_schedule(worksheet, tournament_id: str) -> list[dict[str, Any]]:
     header_row, _ = header
     schedule: list[dict[str, Any]] = []
     current: dict[str, Any] | None = None
+    current_date: str | None = None
 
     for row_number, row in enumerate(
         worksheet.iter_rows(values_only=True),
         start=1,
     ):
+        row_dates = list(dict.fromkeys(
+            date
+            for value in row
+            for date in _date_labels(_text(value))
+        ))
+        if len(row_dates) == 1:
+            current_date = row_dates[0]
+        elif row_dates:
+            current_date = None
         if row_number <= header_row:
             continue
 
@@ -149,8 +160,10 @@ def _parse_schedule(worksheet, tournament_id: str) -> list[dict[str, Any]]:
                 "id": f"{tournament_id}-slot-{len(schedule) + 1}",
                 "time": f"{time_match.group(1)}–{time_match.group(2)}",
                 "phase": phase,
+                "date": row_dates[0] if len(row_dates) == 1 else current_date,
                 "judge_ids": [],
                 "match_numbers": [],
+                "participants": [],
                 "assigned_judge_count": 0,
             }
             schedule.append(current)
@@ -159,8 +172,10 @@ def _parse_schedule(worksheet, tournament_id: str) -> list[dict[str, Any]]:
                 "id": f"{tournament_id}-slot-{len(schedule) + 1}",
                 "time": "Время не указано",
                 "phase": None,
+                "date": current_date,
                 "judge_ids": [],
                 "match_numbers": [],
+                "participants": [],
                 "assigned_judge_count": 0,
             }
             schedule.append(current)
@@ -171,6 +186,10 @@ def _parse_schedule(worksheet, tournament_id: str) -> list[dict[str, Any]]:
         match_number = _match_number(row[1] if len(row) > 1 else None)
         if match_number and match_number not in current["match_numbers"]:
             current["match_numbers"].append(match_number)
+
+        participant = _text(row[2] if len(row) > 2 else None)
+        if participant and participant not in current["participants"]:
+            current["participants"].append(participant)
 
         for judge_id in _judge_ids_in_row(row):
             if judge_id not in current["judge_ids"]:
@@ -320,6 +339,53 @@ def _parse_ratings(workbook) -> list[dict[str, Any]]:
     return summaries
 
 
+def _parse_judge_ratings(workbook) -> dict[str, dict[str, float]]:
+    scores: dict[str, dict[str, list[int]]] = {}
+    for worksheet in workbook.worksheets:
+        if not worksheet.title.casefold().startswith("оценки"):
+            continue
+        rows = worksheet.iter_rows(values_only=True)
+        headers = next(rows, ())
+        criterion_keys = []
+        for header in headers[1:]:
+            normalized = _text(header).casefold()
+            if "нанимающ" in normalized:
+                criterion_keys.append("hiring")
+            elif "отправляющ" in normalized and "переговор" in normalized:
+                criterion_keys.append("negotiating")
+            elif "доверяющ" in normalized or "собственност" in normalized:
+                criterion_keys.append("trusting")
+            else:
+                criterion_keys.append(None)
+
+        for row in rows:
+            judge_id = _text(row[0] if row else "").upper()
+            if not _JUDGE_ID.fullmatch(judge_id):
+                continue
+            judge_scores = scores.setdefault(
+                judge_id,
+                {key: [] for key in _COLLEGIUM_KEYS},
+            )
+            for index, key in enumerate(criterion_keys, start=1):
+                if key is None or index >= len(row):
+                    continue
+                try:
+                    rating = int(row[index])
+                except (TypeError, ValueError):
+                    continue
+                if rating in (1, 2, 3):
+                    judge_scores[key].append(rating)
+
+    return {
+        judge_id: {
+            key: round(sum(values) / len(values), 2)
+            for key, values in ratings.items()
+            if values
+        }
+        for judge_id, ratings in scores.items()
+    }
+
+
 def parse_workbook(content: bytes) -> dict[str, Any]:
     try:
         workbook = load_workbook(
@@ -375,6 +441,10 @@ def parse_workbook(content: bytes) -> dict[str, Any]:
                 for availability in application["availability"]:
                     dates.extend(_date_labels(availability["period"]))
             dates = list(dict.fromkeys(dates))
+            schedule = _parse_schedule(worksheet, tournament_id)
+            if len(dates) == 1:
+                for slot in schedule:
+                    slot["date"] = slot.get("date") or dates[0]
 
             tournaments.append({
                 "id": tournament_id,
@@ -385,7 +455,7 @@ def parse_workbook(content: bytes) -> dict[str, Any]:
                 "date": dates[0] if dates else None,
                 "dates": dates,
                 "problematic_slots": _problematic_slots(worksheet),
-                "schedule": _parse_schedule(worksheet, tournament_id),
+                "schedule": schedule,
                 "applications": applications,
             })
 
@@ -397,7 +467,11 @@ def parse_workbook(content: bytes) -> dict[str, Any]:
             raise SpreadsheetDataError(
                 "В таблице не найдены обе вкладки оценок судей."
             )
-        return {"tournaments": tournaments, "ratings_summary": ratings}
+        return {
+            "tournaments": tournaments,
+            "ratings_summary": ratings,
+            "ratings_by_judge": _parse_judge_ratings(workbook),
+        }
     finally:
         workbook.close()
 

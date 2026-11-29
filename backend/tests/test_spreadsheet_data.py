@@ -12,6 +12,7 @@ def sample_workbook() -> bytes:
     schedule.title = "КУБОК ВЫЗОВА 2026 экспресс"
     schedule["A1"] = "КУБОК ВЫЗОВА: экспресс"
     schedule["A4"] = "13.06.2026 Конференция"
+    schedule["A8"] = "13 июня 2026"
     schedule["M6"] = "Проблемные слоты: резерв на 06:55"
     for cell, value in {
         "A9": "Время",
@@ -20,6 +21,7 @@ def sample_workbook() -> bytes:
         "G9": "Судьи",
         "A10": "06:20-06:55\nГруппа А",
         "B10": 1,
+        "C10": "Alpha vs Beta",
         "G10": "JUDGE_001 1",
         "G11": "JUDGE_002 2",
         "A12": "06:55-07:30\nГруппа B",
@@ -46,9 +48,14 @@ def sample_workbook() -> bytes:
 
     for sheet_name in ("Оценки ОС", "Оценки КС"):
         ratings = workbook.create_sheet(sheet_name)
-        ratings.append(["ФИО судьи", "Критерий 1", "Критерий 2"])
-        ratings.append(["JUDGE_001", 3, 2])
-        ratings.append(["JUDGE_002", 1, 3])
+        ratings.append([
+            "ФИО судьи",
+            "Нанимающийся",
+            "Отправляющий на переговоры",
+            "Доверяющий собственность",
+        ])
+        ratings.append(["JUDGE_001", 3, 2, 1])
+        ratings.append(["JUDGE_002", 1, 3, 2])
 
     output = BytesIO()
     workbook.save(output)
@@ -71,6 +78,11 @@ class SpreadsheetDataTests(unittest.TestCase):
             ["JUDGE_001", "JUDGE_002"],
         )
         self.assertEqual(tournament["schedule"][0]["assigned_judge_count"], 2)
+        self.assertEqual(tournament["schedule"][0]["date"], "13.06.2026")
+        self.assertEqual(
+            tournament["schedule"][0]["participants"],
+            ["Alpha vs Beta"],
+        )
         self.assertEqual(tournament["schedule"][1]["match_count"], 1)
 
         self.assertEqual(len(tournament["applications"]), 1)
@@ -89,6 +101,10 @@ class SpreadsheetDataTests(unittest.TestCase):
         self.assertEqual(
             os_ratings["criteria"][0]["scores"],
             {"1": 1, "2": 0, "3": 1},
+        )
+        self.assertEqual(
+            data["ratings_by_judge"]["JUDGE_001"],
+            {"hiring": 3.0, "negotiating": 2.0, "trusting": 1.0},
         )
 
     def test_rejects_non_workbook_content(self):

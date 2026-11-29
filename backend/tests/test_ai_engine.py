@@ -5,9 +5,13 @@ import uuid
 from unittest.mock import AsyncMock, patch
 
 import httpx
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.core.database import Base, get_db
 from app.services.llm_assistant import (
     LLMNotConfiguredError,
     LLMServiceError,
@@ -85,6 +89,11 @@ class LLMIntegrationTests(unittest.IsolatedAsyncioTestCase):
         body = response.json()
         self.assertEqual(body["matrix"][0]["assigned_judge_count"], 2)
         self.assertEqual(body["summary"]["slots_without_assignments"], 1)
+        self.assertEqual(
+            body["allocation"]["requirements"],
+            {"general": 5, "reserve": 1},
+        )
+        self.assertEqual(body["allocation"]["summary"]["game_slot_count"], 2)
         self.assertEqual(body["justification"], "Данные расписания проанализированы.")
         self.assertEqual(
             analysis_mock.await_args.kwargs["selected_slot"]["time"],
@@ -106,6 +115,70 @@ class LLMIntegrationTests(unittest.IsolatedAsyncioTestCase):
             )
 
         self.assertEqual(response.status_code, 404)
+
+    def test_propose_allocation_does_not_require_llm(self):
+        with patch(
+            "app.api.endpoints.ai_engine.get_spreadsheet_data",
+            new=AsyncMock(return_value=SPREADSHEET_DATA),
+        ):
+            response = TestClient(app).post(
+                "/api/v1/allocation/propose",
+                json={"tournament_id": "tournament-01"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json()["requirements"],
+            {"general": 5, "reserve": 1},
+        )
+        self.assertEqual(response.json()["summary"]["game_slot_count"], 2)
+
+    def test_organizer_decision_is_saved_and_loaded_from_database(self):
+        test_engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(test_engine)
+        test_session = sessionmaker(bind=test_engine, expire_on_commit=False)
+
+        def override_get_db():
+            session = test_session()
+            try:
+                yield session
+            finally:
+                session.close()
+
+        app.dependency_overrides[get_db] = override_get_db
+        try:
+            with patch(
+                "app.api.endpoints.ai_engine.get_spreadsheet_data",
+                new=AsyncMock(return_value=SPREADSHEET_DATA),
+            ):
+                client = TestClient(app)
+                response = client.put(
+                    "/api/v1/allocation/tournament-01/decisions",
+                    json={
+                        "assignments": {
+                            "tournament-01-slot-1": ["JUDGE_001"],
+                        },
+                        "allocation": {"slots": []},
+                    },
+                )
+                loaded = client.get(
+                    "/api/v1/allocation/tournament-01/decisions",
+                )
+        finally:
+            app.dependency_overrides.pop(get_db, None)
+            test_engine.dispose()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(loaded.status_code, 200)
+        self.assertEqual(
+            loaded.json()["decision"]["assignments"],
+            {"tournament-01-slot-1": ["JUDGE_001"]},
+        )
+        self.assertEqual(loaded.json()["decision"]["status"], "draft")
 
     def test_allocate_endpoint_reports_missing_llm_config(self):
         with (
@@ -167,6 +240,27 @@ class LLMIntegrationTests(unittest.IsolatedAsyncioTestCase):
         )
 
     def test_registration_validates_tournament_against_spreadsheet(self):
+        test_engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(test_engine)
+        test_session = sessionmaker(
+            bind=test_engine,
+            autoflush=False,
+            expire_on_commit=False,
+        )
+
+        def override_get_db():
+            session = test_session()
+            try:
+                yield session
+            finally:
+                session.close()
+
+        app.dependency_overrides[get_db] = override_get_db
+        email = f"{uuid.uuid4()}@example.com"
         with (
             patch(
                 "app.api.endpoints.registrations.get_spreadsheet_data",
@@ -177,18 +271,43 @@ class LLMIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 new=AsyncMock(),
             ),
         ):
-            response = TestClient(app).post(
-                "/api/v1/registration/",
-                json={
-                    "competition_id": "tournament-01",
-                    "email": f"{uuid.uuid4()}@example.com",
-                    "full_name": "Test Participant",
-                    "current_role": "Player",
-                },
-            )
+            try:
+                client = TestClient(app)
+                response = client.post(
+                    "/api/v1/registration/",
+                    json={
+                        "competition_id": "tournament-01",
+                        "email": email.upper(),
+                        "full_name": "Test Participant",
+                        "current_role": "Player",
+                    },
+                )
+                repeated = client.post(
+                    "/api/v1/registration/",
+                    json={
+                        "competition_id": "tournament-01",
+                        "email": email,
+                        "full_name": "Updated Participant",
+                        "current_role": "Player",
+                    },
+                )
+                email_check = client.post(
+                    "/api/v1/registration/check-email",
+                    json={
+                        "competition_id": "tournament-01",
+                        "email": email.upper(),
+                    },
+                )
+            finally:
+                app.dependency_overrides.pop(get_db, None)
+                test_engine.dispose()
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["competition_id"], "tournament-01")
+        self.assertEqual(repeated.status_code, 200)
+        self.assertEqual(repeated.json()["id"], response.json()["id"])
+        self.assertEqual(repeated.json()["full_name"], "Updated Participant")
+        self.assertTrue(email_check.json()["exists"])
 
     def test_llm_settings_accepts_provider_key_alias(self):
         with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "test-key"}):
