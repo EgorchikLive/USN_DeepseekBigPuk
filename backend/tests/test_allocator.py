@@ -1,6 +1,11 @@
 import unittest
 
-from app.services.allocator import allocate_tournament, judge_available, staffing_requirements
+from app.services.allocator import (
+    allocate_tournament,
+    judge_available,
+    recommend_invitation_candidates,
+    staffing_requirements,
+)
 
 
 def application(judge_id, answer="06:00-09:00", period="Прошу зарегистрировать"):
@@ -183,6 +188,62 @@ class AllocatorTests(unittest.TestCase):
             result["slots"][0]["panels"]["general"]["judge_ids"],
             [],
         )
+
+    def test_ranks_invitation_candidates_by_rating_and_marks_unknowns(self):
+        tournament = {
+            "applications": [application("JUDGE_APPLIED")],
+            "schedule": [{
+                **slot(),
+                "judge_ids": ["JUDGE_ASSIGNED"],
+            }],
+        }
+        allocation = {
+            "slots": [{
+                "slot_id": "slot-1",
+                "panels": {"general": {"shortage": 0}},
+                "reserve": {"judge_id": None},
+            }],
+        }
+
+        result = recommend_invitation_candidates(
+            tournament,
+            allocation,
+            {
+                "JUDGE_APPLIED": {"hiring": 3},
+                "JUDGE_ASSIGNED": {"hiring": 3},
+                "JUDGE_002": {"hiring": 3, "trusting": 3},
+                "JUDGE_003": {"hiring": 2, "negotiating": 2},
+                "JUDGE_004": {"hiring": 4},
+            },
+            selected_slot_id="slot-1",
+        )
+
+        self.assertEqual(result["needed_count"], 1)
+        self.assertEqual(result["candidate_pool_size"], 2)
+        self.assertEqual(
+            [candidate["judge_id"] for candidate in result["candidates"]],
+            ["JUDGE_002", "JUDGE_003"],
+        )
+        self.assertEqual(result["candidates"][0]["average_rating"], 3.0)
+        self.assertFalse(result["candidates"][0]["availability_confirmed"])
+        self.assertEqual(result["candidates"][0]["conflict_status"], "unknown")
+        self.assertEqual(result["candidates"][0]["employment_status"], "unknown")
+
+    def test_does_not_suggest_invitations_when_there_is_no_shortage(self):
+        result = recommend_invitation_candidates(
+            {"applications": [], "schedule": []},
+            {
+                "slots": [{
+                    "slot_id": "slot-1",
+                    "panels": {"general": {"shortage": 0}},
+                    "reserve": {"judge_id": "JUDGE_ASSIGNED"},
+                }],
+            },
+            {"JUDGE_001": {"hiring": 3}},
+        )
+
+        self.assertEqual(result["needed_count"], 0)
+        self.assertEqual(result["candidates"], [])
 
 if __name__ == "__main__":
     unittest.main()

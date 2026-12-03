@@ -51,6 +51,13 @@ async def _load_spreadsheet_data() -> dict[str, Any]:
         raise USNAPIError(str(exc), status_code=502) from exc
 
 
+async def get_judge_ratings() -> dict[str, dict[str, float]]:
+    if USNAPISettings().USN_DATA_SOURCE != "spreadsheet":
+        return {}
+    data = await _load_spreadsheet_data()
+    return data.get("ratings_by_judge") or {}
+
+
 def _normalize_spreadsheet_tournament(
     tournament: dict[str, Any],
     db: Session | None = None,

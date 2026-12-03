@@ -9,6 +9,12 @@ import {
   getSpreadsheetError,
 } from '../api/spreadsheet';
 
+const RATING_LABELS = {
+  hiring: 'Нанимающийся',
+  negotiating: 'Отправляющий на переговоры',
+  trusting: 'Доверяющий собственность',
+};
+
 function getPhaseGroup(slot) {
   const phase = slot.phase || '';
   if (/групп|^группа/i.test(phase)) return 'Групповой этап';
@@ -56,6 +62,11 @@ export default function OrganizerDashboard() {
   });
   const aiError = analysisErrorState.tournamentId === competitionId
     ? analysisErrorState.error
+    : '';
+  const invitationRecommendations = aiResult?.invitation_recommendations
+    || allocation?.invitation_recommendations;
+  const invitationMessage = invitationRecommendations?.needed_count
+    ? `Здравствуйте! Приглашаем вас рассмотреть участие судьёй на турнире «${tournament?.title || 'турнир'}»${tournament?.dates?.length ? ` (${tournament.dates.join(', ')})` : ''}. Пожалуйста, подтвердите доступность и сообщите о возможном конфликте интересов.`
     : '';
   const [applicationState, setApplicationState] = useState({
     tournamentId: null,
@@ -231,16 +242,14 @@ export default function OrganizerDashboard() {
     setAnalysisErrorState({ tournamentId: competitionId, error: '' });
     updateScenario({ aiResult: null, allocation: null });
     try {
-      const { data: proposal } = await apiClient.post('/allocation/propose', {
-        tournament_id: competitionId,
-        action,
-      });
-      updateScenario({ allocation: proposal });
-      const { data } = await apiClient.post('/allocate', {
+      const request = {
         tournament_id: competitionId,
         action,
         selected_slot_id: action === 'analyze' ? activeSlotId || null : null,
-      });
+      };
+      const { data: proposal } = await apiClient.post('/allocation/propose', request);
+      updateScenario({ allocation: proposal });
+      const { data } = await apiClient.post('/allocate', request);
       updateScenario({ aiResult: data });
     } catch (error) {
       setAnalysisErrorState({
@@ -594,9 +603,11 @@ export default function OrganizerDashboard() {
               <div className="organizer-shortage-alert">
                 <div><AlertTriangle size={18} /> Источник анализа</div>
                 <p>
-                  Анализ использует расписание из USN API; локальные изменения сценария в него не передаются.
+                  Анализ использует настроенный источник расписания; локальные изменения сценария в него не передаются.
                 </p>
-                <small>Профили и рейтинги участников API не предоставляет. Идентификаторы и персональные данные в LLM не отправляются.</small>
+                <small>
+                  LLM получает только агрегированные показатели. Для списка приглашений backend использует оценки из таблицы; имена и контакты не передаются. Доступность, занятость и конфликты интересов нужно проверить вручную.
+                </small>
               </div>
 
               <div className="organizer-ai-explanation">
@@ -620,6 +631,62 @@ export default function OrganizerDashboard() {
                   )}
                 </div>
               </div>
+
+              {invitationRecommendations && (
+                <div className="organizer-ai-explanation">
+                  <h4>Кого пригласить</h4>
+                  {invitationRecommendations.needed_count === 0 ? (
+                    <p className="organizer-ai-summary">
+                      По текущему предложению дефицита нет — приглашать дополнительных судей не требуется.
+                    </p>
+                  ) : (
+                    <>
+                      <p className="organizer-ai-summary">
+                        Не хватает мест: {invitationRecommendations.needed_count}. В рейтинговом списке найдено кандидатов: {invitationRecommendations.candidate_pool_size}.
+                      </p>
+                      {invitationRecommendations.candidates.length ? (
+                        <div className="organizer-ai-invite-list">
+                          {invitationRecommendations.candidates.map(candidate => (
+                            <article key={candidate.judge_id}>
+                              <b>{candidate.judge_id}</b>
+                              <span>Средняя оценка: {candidate.average_rating}/3</span>
+                              <small>
+                                {Object.entries(candidate.ratings).map(([criterion, rating]) => (
+                                  <span key={criterion}>
+                                    {RATING_LABELS[criterion] || criterion}: {rating}
+                                  </span>
+                                ))}
+                              </small>
+                              <small>
+                                Нет заявки на этот турнир · занятость не указана · доступность нужно подтвердить · конфликт интересов не проверен
+                              </small>
+                            </article>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="organizer-ai-summary">
+                          В доступных оценках нет кандидатов для приглашения. ИИ не может распределить недостающих судей: дождитесь новых заявок или добавьте кандидата вручную.
+                        </p>
+                      )}
+                      {invitationRecommendations.more_candidates_available && (
+                        <p className="organizer-ai-summary">
+                          Показаны первые {invitationRecommendations.candidates.length} кандидата по средней оценке.
+                        </p>
+                      )}
+                      {invitationRecommendations.candidates.length > 0 && (
+                        <p className="organizer-ai-summary">
+                          Это кандидаты для приглашения, а не назначения. Перед распределением вручную проверьте доступность и конфликт интересов.
+                        </p>
+                      )}
+                      <details className="organizer-ai-invitation-template">
+                        <summary>Текст приглашения (черновик)</summary>
+                        <p>{invitationMessage}</p>
+                        <small>Данные для Telegram-ссылки отсутствуют; сообщение автоматически не отправляется.</small>
+                      </details>
+                    </>
+                  )}
+                </div>
+              )}
 
               {allocation && (() => {
                 const proposedSlot = allocation.slots.find(

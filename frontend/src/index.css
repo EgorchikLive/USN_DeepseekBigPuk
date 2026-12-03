@@ -1674,6 +1674,14 @@ a { color: inherit; text-decoration: none; }
 .organizer-ai-explanation p { margin: 0; }
 .organizer-ai-result { white-space: pre-line; }
 .organizer-ai-summary { margin-top: 8px !important; color: #536078; font-weight: 650; }
+.organizer-ai-invite-list { display: grid; gap: 7px; margin-top: 9px; }
+.organizer-ai-invite-list article { display: grid; gap: 4px; padding: 9px 10px; border: 1px solid #dfe4ec; border-radius: 9px; background: #fff; color: #536078; font-size: 10px; }
+.organizer-ai-invite-list article > b { color: #20293a; }
+.organizer-ai-invite-list article > small { display: flex; flex-wrap: wrap; gap: 4px 10px; color: #697387; line-height: 1.45; }
+.organizer-ai-invitation-template { margin-top: 9px; padding: 9px 10px; border: 1px dashed #cbd2de; border-radius: 9px; color: #536078; font-size: 10px; line-height: 1.5; }
+.organizer-ai-invitation-template summary { cursor: pointer; font-weight: 700; }
+.organizer-ai-invitation-template p { margin-top: 7px; }
+.organizer-ai-invitation-template small { display: block; margin-top: 5px; color: #8790a0; }
 .organizer-ai-error { color: #bd5361; }
 .organizer-ai-hint { color: #8790a0; font-style: italic; }
 .organizer-ai-explanation p.text-gray-400 { color: #8790a0; font-style: italic; }

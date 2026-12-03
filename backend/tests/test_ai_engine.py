@@ -142,6 +142,49 @@ class LLMIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(response.status_code, 404)
 
+    def test_allocate_endpoint_ranks_rated_invites_without_sending_ids_to_llm(self):
+        analysis_mock = AsyncMock(return_value="Недобор резерва.")
+        with (
+            patch(
+                "app.api.endpoints.ai_engine.get_tournament",
+                new=AsyncMock(return_value=TOURNAMENT_DATA["tournaments"][0]),
+            ),
+            patch(
+                "app.api.endpoints.ai_engine.get_judge_ratings",
+                new=AsyncMock(return_value={
+                    "JUDGE_001": {"hiring": 1.0},
+                    "JUDGE_002": {"hiring": 3.0, "trusting": 3.0},
+                    "JUDGE_003": {"hiring": 2.0},
+                }),
+            ),
+            patch(
+                "app.api.endpoints.ai_engine.generate_allocation_analysis",
+                new=analysis_mock,
+            ),
+        ):
+            response = TestClient(app).post(
+                "/api/v1/allocate",
+                json={"tournament_id": "tournament-01"},
+            )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        invites = body["invitation_recommendations"]
+        self.assertGreater(invites["needed_count"], 0)
+        self.assertEqual(
+            [candidate["judge_id"] for candidate in invites["candidates"]],
+            ["JUDGE_002", "JUDGE_003"],
+        )
+        llm_recommendations = analysis_mock.await_args.kwargs["recommendations"]
+        self.assertEqual(
+            llm_recommendations["invitation_summary"][
+                "recommended_candidate_count"
+            ],
+            2,
+        )
+        self.assertNotIn("JUDGE_002", json.dumps(llm_recommendations))
+        self.assertNotIn("hiring", json.dumps(llm_recommendations))
+
     def test_propose_allocation_does_not_require_llm(self):
         with patch(
             "app.api.endpoints.ai_engine.get_tournament",
@@ -646,6 +689,11 @@ class LLMIntegrationTests(unittest.IsolatedAsyncioTestCase):
                     "shortage": 0,
                     "reserve_filled": True,
                 },
+                "invitation_summary": {
+                    "needed_count": 1,
+                    "rated_candidate_count": 2,
+                    "recommended_candidate_count": 2,
+                },
             },
         )
 
@@ -660,6 +708,13 @@ class LLMIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("JUDGE_", user_content)
         self.assertNotIn("@", user_content)
         self.assertNotIn("PERSON NAME", user_content)
+        self.assertIn(
+            "recommended_candidate_count",
+            recommendation_content["invitation_summary"],
+        )
+        system_prompt = request_payload["messages"][0]["content"]
+        self.assertIn("конфликт", system_prompt)
+        self.assertIn("вручную", system_prompt)
 
     async def test_reports_provider_errors(self):
         async def handler(_request):

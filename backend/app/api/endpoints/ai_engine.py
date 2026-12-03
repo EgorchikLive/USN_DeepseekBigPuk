@@ -8,14 +8,17 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.services.allocator import allocate_tournament
+from app.services.allocator import (
+    allocate_tournament,
+    recommend_invitation_candidates,
+)
 from app.models.organizer_decision import OrganizerDecision
 from app.services.llm_assistant import (
     LLMNotConfiguredError,
     LLMServiceError,
     generate_allocation_analysis,
 )
-from app.services.usn_api import USNAPIError, get_tournament
+from app.services.usn_api import USNAPIError, get_judge_ratings, get_tournament
 
 router = APIRouter()
 
@@ -34,6 +37,7 @@ class OrganizerDecisionRequest(BaseModel):
 def _recommendation_context(
     allocation: dict[str, Any],
     selected_slot_id: str | None,
+    invitation_recommendations: dict[str, Any],
 ) -> dict[str, Any]:
     slots = []
     selected_slot = None
@@ -57,6 +61,15 @@ def _recommendation_context(
         "workload": allocation["workload_summary"],
         "slots": slots,
         "selected_slot": selected_slot,
+        "invitation_summary": {
+            "needed_count": invitation_recommendations["needed_count"],
+            "rated_candidate_count": invitation_recommendations[
+                "candidate_pool_size"
+            ],
+            "recommended_candidate_count": len(
+                invitation_recommendations["candidates"]
+            ),
+        },
     }
 
 
@@ -74,13 +87,32 @@ async def _get_tournament(
     return tournament
 
 
+async def _get_judge_ratings() -> dict[str, dict[str, float]]:
+    try:
+        return await get_judge_ratings()
+    except USNAPIError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
 @router.post("/allocation/propose")
 async def propose_allocation(
     request: AllocationRequest,
     db: Session = Depends(get_db),
 ):
     tournament = await _get_tournament(request.tournament_id, db)
-    return allocate_tournament(tournament)
+    if request.selected_slot_id and not any(
+        slot["id"] == request.selected_slot_id
+        for slot in tournament.get("schedule", [])
+    ):
+        raise HTTPException(status_code=404, detail="Слот не найден в турнире.")
+    allocation = allocate_tournament(tournament)
+    allocation["invitation_recommendations"] = recommend_invitation_candidates(
+        tournament,
+        allocation,
+        await _get_judge_ratings(),
+        selected_slot_id=request.selected_slot_id,
+    )
+    return allocation
 
 
 @router.get("/allocation/{tournament_id}/decisions")
@@ -183,6 +215,12 @@ async def run_allocation(
         )
         if selected_slot is None:
             raise HTTPException(status_code=404, detail="Слот не найден в турнире.")
+    invitation_recommendations = recommend_invitation_candidates(
+        tournament,
+        allocation,
+        await _get_judge_ratings(),
+        selected_slot_id=request.selected_slot_id,
+    )
     llm_matrix = [
         {
             "time": slot["time"],
@@ -212,6 +250,7 @@ async def run_allocation(
             recommendations=_recommendation_context(
                 allocation,
                 request.selected_slot_id,
+                invitation_recommendations,
             ),
         )
     except LLMNotConfiguredError as exc:
@@ -224,5 +263,6 @@ async def run_allocation(
         "matrix": matrix,
         "summary": summary,
         "allocation": allocation,
+        "invitation_recommendations": invitation_recommendations,
         "justification": analysis,
     }

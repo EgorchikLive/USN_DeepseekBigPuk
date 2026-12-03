@@ -345,3 +345,79 @@ def allocate_tournament(tournament: dict[str, Any]) -> dict[str, Any]:
             if relative_loads else 0,
         },
     }
+
+
+def recommend_invitation_candidates(
+    tournament: dict[str, Any],
+    allocation: dict[str, Any],
+    ratings_by_judge: dict[str, dict[str, float]],
+    selected_slot_id: str | None = None,
+    limit: int = 3,
+) -> dict[str, Any]:
+    allocation_slots = allocation.get("slots", [])
+    if selected_slot_id:
+        allocation_slots = [
+            slot for slot in allocation_slots
+            if slot["slot_id"] == selected_slot_id
+        ]
+
+    needed_count = sum(
+        max(slot["panels"]["general"].get("shortage", 0), 0)
+        + (slot["reserve"].get("judge_id") is None)
+        for slot in allocation_slots
+    )
+
+    already_in_tournament = {
+        str(application.get("judge_id"))
+        for application in tournament.get("applications", [])
+        if application.get("judge_id")
+    }
+    already_in_tournament.update(
+        str(judge_id)
+        for slot in tournament.get("schedule", [])
+        for judge_id in slot.get("judge_ids", [])
+    )
+
+    candidates = []
+    for raw_judge_id, raw_ratings in ratings_by_judge.items():
+        judge_id = str(raw_judge_id).strip().upper()
+        if not judge_id or judge_id in already_in_tournament:
+            continue
+
+        ratings = {
+            str(criterion): round(float(score), 2)
+            for criterion, score in raw_ratings.items()
+            if isinstance(score, (int, float))
+            and not isinstance(score, bool)
+            and 1 <= score <= 3
+        }
+        if not ratings:
+            continue
+
+        average_rating = round(sum(ratings.values()) / len(ratings), 2)
+        candidates.append({
+            "judge_id": judge_id,
+            "average_rating": average_rating,
+            "rated_criteria_count": len(ratings),
+            "ratings": ratings,
+            "availability_confirmed": False,
+            "conflict_status": "unknown",
+            "employment_status": "unknown",
+        })
+
+    candidates.sort(
+        key=lambda candidate: (
+            -candidate["average_rating"],
+            -candidate["rated_criteria_count"],
+            candidate["judge_id"],
+        )
+    )
+    recommendations = candidates[:limit] if needed_count else []
+
+    return {
+        "needed_count": needed_count,
+        "candidate_pool_size": len(candidates),
+        "candidates": recommendations,
+        "more_candidates_available": len(candidates) > len(recommendations),
+        "limit": limit,
+    }

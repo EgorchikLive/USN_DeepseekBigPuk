@@ -44,16 +44,21 @@ are configured.
 The current Swagger does not provide `GET /users/{user_id}/` or include user
 profiles in application-list responses. Organizer pages therefore show
 application and participant IDs, status, and submitted availability rather
-than names, contact details, or ratings. The deterministic allocation proposal
-uses submitted availability, prevents overlapping assignments, and balances
+than names or contact details. The deterministic allocation proposal uses
+submitted availability, prevents overlapping assignments, and balances
 workload relative to each participant's available slots. Participant IDs stay
 in the organizer response but are omitted from the LLM request; the LLM
 receives only aggregate slot and workload statistics to explain the proposal.
-The proposal does not use participant profiles, experience, or ratings. It
-retains the project's seat-count defaults: five voters plus one reserve for
-quick competitions, and nine plus one reserve for other formats. Organizer
-changes are saved as local drafts and are not sent to the external
-judge-assignment endpoint.
+In spreadsheet mode, judge IDs not already applying to or assigned in the
+tournament can be suggested for invitations when the proposal has a shortage.
+They are ordered by the descending average of available 1–3 rating criteria;
+availability, employment status, conflicts of interest, names, and Telegram
+contacts are not available and must be checked by the organizer. Individual
+IDs and scores are not sent to the LLM. The allocation proposal itself does not
+use participant profiles, experience, or ratings. It retains the project's
+seat-count defaults: five voters plus one reserve for quick competitions, and
+nine plus one reserve for other formats. Organizer changes are saved as local
+drafts and are not sent to the external judge-assignment endpoint.
 
 ## Run with Docker Compose
 
