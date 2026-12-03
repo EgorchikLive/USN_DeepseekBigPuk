@@ -43,14 +43,53 @@ YANDEX_FOLDER_ID=
 Then start the stack:
 
 ```bash
-docker compose up --build
+docker compose up -d --build
 ```
 
-Compose applies database migrations before starting the API. Open the frontend
-at `http://localhost:5173`, the API at `http://localhost:8000/docs`, and the
-optional Adminer UI at `http://localhost:8080`. Set the Yandex variables in the
-root `.env` to enable LLM explanations; deterministic proposals do not require
-LLM credentials.
+Compose applies database migrations before starting the API. The frontend
+proxies `/api/` requests internally to FastAPI; PostgreSQL and FastAPI ports
+are not published to the host. Open the frontend at `http://localhost` and
+Adminer, if needed, at `http://localhost:8080` from the Docker host only. Set
+the Yandex variables in the root `.env` to enable LLM explanations;
+deterministic proposals do not require LLM credentials.
+
+### Deploy to a Yandex Cloud VM
+
+Create an Ubuntu Compute Cloud VM with a public IP and install Docker Engine
+with the Compose plugin. In the VM security group, allow TCP 22 only from your
+own IP and TCP 80/443 from intended web clients. Do not expose ports 5432,
+8000, or 8080 publicly.
+
+On the VM:
+
+```bash
+git clone https://github.com/EgorchikLive/USN_DeepseekBigPuk.git
+cd USN_DeepseekBigPuk
+```
+
+Create the root `.env` on the VM. Use a long URL-safe password and enter Yandex
+credentials directly on the VM, never in Git or chat:
+
+```env
+POSTGRES_PASSWORD=<long-url-safe-password>
+YANDEX_API_KEY=<Yandex-AI-Studio-key>
+YANDEX_FOLDER_ID=<Yandex-Cloud-folder-id>
+```
+
+Start and verify the application:
+
+```bash
+docker compose up -d --build
+docker compose ps
+docker compose logs -f backend
+curl http://localhost/health
+```
+
+The site will be available at `http://<VM-public-IP>`. The frontend uses the
+same-origin `/api/v1` URL and Nginx proxies API calls to the private backend
+container, so no public API URL or CORS origin is required. For HTTPS, attach a
+domain and place a TLS reverse proxy in front of this HTTP service before
+opening it to public users. Back up the `postgres_data` Docker volume regularly.
 
 Install backend dependencies from `backend/requirements.txt`. The workbook
 parser requires Python 3.12-compatible dependencies, including `openpyxl`.

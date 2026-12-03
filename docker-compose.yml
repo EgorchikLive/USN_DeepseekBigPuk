@@ -5,8 +5,6 @@ services:
       POSTGRES_USER: usn_user
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in root .env}
       POSTGRES_DB: usn_db
-    ports:
-      - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -19,13 +17,10 @@ services:
     build: ./backend
     environment:
       DATABASE_URL: postgresql+psycopg2://usn_user:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in root .env}@db:5432/usn_db
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
       USN_SPREADSHEET_ID: ${USN_SPREADSHEET_ID:-1Un-L9XztvhbszdjqNG3Ej4NAcmiBD2ph1ZTtH5n4sEI}
       YANDEX_API_KEY: ${YANDEX_API_KEY:-}
       YANDEX_FOLDER_ID: ${YANDEX_FOLDER_ID:-}
       LLM_PROVIDER: ${LLM_PROVIDER:-yandex}
-    ports:
-      - "8000:8000"
     depends_on:
       db:
         condition: service_healthy
@@ -35,9 +30,9 @@ services:
     build:
       context: ./frontend
       args:
-        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000/api/v1}
+        VITE_API_BASE_URL: /api/v1
     ports:
-      - "5173:80"
+      - "${HTTP_PORT:-80}:80"
     depends_on:
       - backend
 
@@ -45,7 +40,7 @@ services:
     image: adminer
     restart: always
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     depends_on:
       db:
         condition: service_healthy
