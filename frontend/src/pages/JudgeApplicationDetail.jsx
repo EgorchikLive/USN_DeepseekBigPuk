@@ -60,7 +60,7 @@ export default function JudgeApplicationDetail() {
         <button className="judge-detail-back" onClick={() => navigate(returnTo)}>
           ← К ответам
         </button>
-        {loading && <p className="spreadsheet-state">Загружаем заявку из USN API...</p>}
+        {loading && <p className="spreadsheet-state">Загружаем заявку...</p>}
         {error && <p className="spreadsheet-state error" role="alert">{error}</p>}
         {!loading && !error && application && (
           <>

@@ -60,7 +60,7 @@ export default function RegistrationEmail() {
   return (
     <Layout 
       title="USN · Регистрация участника" 
-      rightContent={<span className="header-pill">{tournament ? `${tournament.title} · ${tournament.format}` : 'Турнир из USN API'}</span>}
+      rightContent={<span className="header-pill">{tournament ? `${tournament.title} · ${tournament.format}` : 'Выбранный турнир'}</span>}
     >
       <div className="registration-shell">
         <div className="back-step">

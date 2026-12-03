@@ -2,12 +2,20 @@ import asyncio
 from datetime import date
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
 import httpx
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models.registration import UserRegistration
+from app.services.spreadsheet_data import (
+    SpreadsheetDataError,
+    get_spreadsheet_data,
+)
 
 
 class USNAPISettings(BaseSettings):
@@ -17,6 +25,7 @@ class USNAPISettings(BaseSettings):
         extra="ignore",
     )
 
+    USN_DATA_SOURCE: Literal["usn_api", "spreadsheet"] = "usn_api"
     USN_API_BASE_URL: str = "https://devcompetition.usnexpert.com/api"
     USN_API_USERNAME: str | None = None
     USN_API_PASSWORD: str | None = None
@@ -33,6 +42,83 @@ class USNAPIError(Exception):
         super().__init__(message)
         self.status_code = status_code
         self.upstream_status_code = upstream_status_code
+
+
+async def _load_spreadsheet_data() -> dict[str, Any]:
+    try:
+        return await get_spreadsheet_data()
+    except SpreadsheetDataError as exc:
+        raise USNAPIError(str(exc), status_code=502) from exc
+
+
+def _normalize_spreadsheet_tournament(
+    tournament: dict[str, Any],
+    db: Session | None = None,
+) -> dict[str, Any]:
+    schedule = [
+        {
+            **slot,
+            "time_slot_id": int(slot.get("time_slot_id") or index),
+            "match_count": int(
+                slot.get("match_count")
+                if slot.get("match_count") is not None
+                else len(slot.get("match_numbers") or [])
+            ),
+        }
+        for index, slot in enumerate(tournament.get("schedule") or [], start=1)
+    ]
+    normalized = {**tournament, "schedule": schedule}
+    if db is not None:
+        normalized["applications"] = [
+            *(tournament.get("applications") or []),
+            *_local_applications(normalized, db),
+        ]
+    return normalized
+
+
+def _local_applications(
+    tournament: dict[str, Any],
+    db: Session,
+) -> list[dict[str, Any]]:
+    registrations = db.scalars(
+        select(UserRegistration).where(
+            UserRegistration.competition_id == tournament["id"],
+            UserRegistration.current_role.in_(("Voter", "Judge")),
+            UserRegistration.status != "rejected",
+        )
+    ).all()
+    slots_by_id = {
+        slot["time_slot_id"]: slot
+        for slot in tournament.get("schedule", [])
+    }
+    applications = []
+    for registration in registrations:
+        availability = [
+            {
+                "period": slots_by_id[slot_id].get("date") or "",
+                "answer": slots_by_id[slot_id].get("time") or "",
+            }
+            for slot_id in registration.time_slot_ids or []
+            if slot_id in slots_by_id
+        ]
+        applications.append({
+            "id": registration.id,
+            "application_id": registration.id,
+            "user_id": f"LOCAL_{registration.id}",
+            "judge_id": f"LOCAL_{registration.id}",
+            "role": "voter",
+            "status": registration.status,
+            "city": registration.city or "",
+            "club": registration.club or "",
+            "introduction": "",
+            "availability": availability,
+            "tournament_id": tournament["id"],
+            "tournament_title": tournament["title"],
+            "tournament_format": tournament["format"],
+            "tournament_date": tournament.get("date"),
+            "tournament_dates": tournament.get("dates") or [],
+        })
+    return applications
 
 
 class USNAPI:
@@ -294,7 +380,28 @@ def _normalize_tournament(
     return tournament
 
 
-async def list_tournaments() -> list[dict[str, Any]]:
+async def list_tournaments(
+    db: Session | None = None,
+) -> list[dict[str, Any]]:
+    if USNAPISettings().USN_DATA_SOURCE == "spreadsheet":
+        data = await _load_spreadsheet_data()
+        result = []
+        for item in data["tournaments"]:
+            tournament = _normalize_spreadsheet_tournament(item, db)
+            result.append({
+                "id": tournament["id"],
+                "title": tournament["title"],
+                "source_sheet": tournament["source_sheet"],
+                "format": tournament["format"],
+                "year": tournament["year"],
+                "date": tournament["date"],
+                "dates": tournament["dates"],
+                "problematic_slots": tournament["problematic_slots"],
+                "schedule_slot_count": len(tournament["schedule"]),
+                "judge_application_count": len(tournament["applications"]),
+            })
+        return result
+
     api = USNAPI()
     competitions = _items(
         await api.request(
@@ -364,7 +471,27 @@ async def list_tournaments() -> list[dict[str, Any]]:
     return result
 
 
-async def get_tournament(tournament_id: str) -> dict[str, Any]:
+async def get_tournament(
+    tournament_id: str,
+    db: Session | None = None,
+) -> dict[str, Any]:
+    if USNAPISettings().USN_DATA_SOURCE == "spreadsheet":
+        data = await _load_spreadsheet_data()
+        tournament = next(
+            (
+                item for item in data["tournaments"]
+                if item["id"] == tournament_id
+            ),
+            None,
+        )
+        if tournament is None:
+            raise USNAPIError(
+                "Турнир не найден в локальном источнике.",
+                status_code=404,
+                upstream_status_code=404,
+            )
+        return _normalize_spreadsheet_tournament(tournament, db)
+
     try:
         external_id = int(tournament_id)
     except ValueError as exc:
@@ -393,9 +520,33 @@ async def get_tournament(tournament_id: str) -> dict[str, Any]:
     )
 
 
-async def list_applications(tournament_id: str | None = None) -> list[dict[str, Any]]:
+async def list_applications(
+    tournament_id: str | None = None,
+    db: Session | None = None,
+) -> list[dict[str, Any]]:
+    if USNAPISettings().USN_DATA_SOURCE == "spreadsheet":
+        data = await _load_spreadsheet_data()
+        if tournament_id is not None:
+            tournament = await get_tournament(tournament_id, db)
+            return tournament["applications"]
+
+        applications = [
+            application
+            for tournament in data["tournaments"]
+            for application in tournament.get("applications") or []
+        ]
+        if db is not None:
+            for item in data["tournaments"]:
+                normalized = _normalize_spreadsheet_tournament(item, db)
+                applications.extend(
+                    application
+                    for application in normalized["applications"]
+                    if str(application.get("judge_id", "")).startswith("LOCAL_")
+                )
+        return applications
+
     if tournament_id is not None:
-        tournament = await get_tournament(tournament_id)
+        tournament = await get_tournament(tournament_id, db)
         return tournament["applications"]
 
     api = USNAPI()

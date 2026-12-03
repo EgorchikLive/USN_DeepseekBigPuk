@@ -62,9 +62,10 @@ def _recommendation_context(
 
 async def _get_tournament(
     tournament_id: str,
+    db: Session,
 ) -> dict[str, Any]:
     try:
-        tournament = await get_tournament(tournament_id)
+        tournament = await get_tournament(tournament_id, db)
     except USNAPIError as exc:
         status_code = (
             404 if exc.upstream_status_code == 404 else exc.status_code
@@ -74,8 +75,11 @@ async def _get_tournament(
 
 
 @router.post("/allocation/propose")
-async def propose_allocation(request: AllocationRequest):
-    tournament = await _get_tournament(request.tournament_id)
+async def propose_allocation(
+    request: AllocationRequest,
+    db: Session = Depends(get_db),
+):
+    tournament = await _get_tournament(request.tournament_id, db)
     return allocate_tournament(tournament)
 
 
@@ -84,7 +88,7 @@ async def get_organizer_decision(
     tournament_id: str,
     db: Session = Depends(get_db),
 ):
-    await _get_tournament(tournament_id)
+    await _get_tournament(tournament_id, db)
     decision = db.scalar(
         select(OrganizerDecision).where(
             OrganizerDecision.tournament_id == tournament_id
@@ -99,7 +103,7 @@ async def save_organizer_decision(
     request: OrganizerDecisionRequest,
     db: Session = Depends(get_db),
 ):
-    tournament = await _get_tournament(tournament_id)
+    tournament = await _get_tournament(tournament_id, db)
     known_slot_ids = {
         slot["id"] for slot in tournament.get("schedule", [])
     }
@@ -135,8 +139,11 @@ async def save_organizer_decision(
 
 
 @router.post("/allocate")
-async def run_allocation(request: AllocationRequest):
-    tournament = await _get_tournament(request.tournament_id)
+async def run_allocation(
+    request: AllocationRequest,
+    db: Session = Depends(get_db),
+):
+    tournament = await _get_tournament(request.tournament_id, db)
 
     allocation = allocate_tournament(tournament)
     matrix = [

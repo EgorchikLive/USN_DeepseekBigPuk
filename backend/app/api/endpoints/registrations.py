@@ -1,5 +1,10 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
+from app.core.database import get_db
+from app.models.registration import UserRegistration
 from app.schemas.registration import (
     EmailCheckRequest,
     EmailCheckResponse,
@@ -8,6 +13,7 @@ from app.schemas.registration import (
 )
 from app.services.usn_api import (
     USNAPIError,
+    USNAPISettings,
     create_application as submit_application,
     create_participant,
     get_participant_by_email,
@@ -16,6 +22,7 @@ from app.services.usn_api import (
     participant_to_profile,
     update_participant,
 )
+from app.services.validation import validate_registration
 
 router = APIRouter()
 
@@ -123,8 +130,120 @@ def _registration_response(
     )
 
 
+async def _create_local_registration(
+    data: RegistrationCreate,
+    db: Session,
+) -> RegistrationResponse:
+    tournament = await get_tournament(data.competition_id, db)
+    validate_registration(data, tournament, db)
+
+    if data.combined and (
+        data.current_role != "Player" or not data.linked_participant_id
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Для совмещённой роли выберите роль «Игрок» и укажите "
+                "игрока, которого будете сопровождать."
+            ),
+        )
+    if data.current_role == "Adviser" and not data.linked_participant_id:
+        raise HTTPException(
+            status_code=422,
+            detail="Укажите игрока, которого будете сопровождать.",
+        )
+    if (
+        (data.current_role == "Adviser" or data.combined)
+        and tournament["format"] != "Классика"
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Роль «Секундант» доступна только для классического турнира.",
+        )
+
+    time_slot_ids = list(dict.fromkeys(data.time_slot_ids))
+    if data.current_role in ("Voter", "Judge"):
+        if not time_slot_ids:
+            raise HTTPException(
+                status_code=422,
+                detail="Выберите хотя бы один слот доступности.",
+            )
+        known_slot_ids = {
+            slot["time_slot_id"] for slot in tournament["schedule"]
+        }
+        if set(time_slot_ids) - known_slot_ids:
+            raise HTTPException(
+                status_code=422,
+                detail="Выбраны слоты, отсутствующие в расписании турнира.",
+            )
+
+    email = str(data.email).casefold()
+    registration = db.scalar(
+        select(UserRegistration).where(
+            UserRegistration.competition_id == data.competition_id,
+            UserRegistration.email == email,
+        )
+    )
+    if registration is None:
+        registration = UserRegistration(
+            competition_id=data.competition_id,
+            email=email,
+            status="pending",
+        )
+        db.add(registration)
+
+    registration.phone = data.phone
+    registration.full_name = data.full_name
+    registration.company = data.company
+    registration.club = data.club
+    registration.position = data.position
+    registration.country = data.country
+    registration.city = data.city
+    registration.current_role = data.current_role
+    registration.linked_participant_id = data.linked_participant_id
+    registration.combined = data.combined
+    registration.time_slot_ids = time_slot_ids
+
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Заявка на этот турнир уже создана с такой почтой.",
+        ) from exc
+    db.refresh(registration)
+    return RegistrationResponse(
+        id=registration.id,
+        competition_id=registration.competition_id,
+        email=registration.email,
+        full_name=registration.full_name,
+        current_role=(
+            "Player + Adviser" if registration.combined
+            else registration.current_role
+        ),
+        status=registration.status,
+        updated_at=registration.updated_at.isoformat(),
+        storage_mode="local",
+    )
+
+
 @router.post("/check-email", response_model=EmailCheckResponse)
-async def check_email(data: EmailCheckRequest):
+async def check_email(
+    data: EmailCheckRequest,
+    db: Session = Depends(get_db),
+):
+    if USNAPISettings().USN_DATA_SOURCE == "spreadsheet":
+        registration = db.scalar(
+            select(UserRegistration).where(
+                UserRegistration.competition_id == data.competition_id,
+                UserRegistration.email == str(data.email).casefold(),
+            )
+        )
+        return EmailCheckResponse(
+            exists=registration is not None,
+        )
+
     if not data.competition_id.isdecimal():
         raise HTTPException(
             status_code=422,
@@ -145,9 +264,15 @@ async def check_email(data: EmailCheckRequest):
 
 
 @router.post("/", response_model=RegistrationResponse)
-async def create_registration(data: RegistrationCreate):
+async def create_registration(
+    data: RegistrationCreate,
+    db: Session = Depends(get_db),
+):
+    if USNAPISettings().USN_DATA_SOURCE == "spreadsheet":
+        return await _create_local_registration(data, db)
+
     try:
-        tournament = await get_tournament(data.competition_id)
+        tournament = await get_tournament(data.competition_id, db)
         role = _API_ROLE[data.current_role]
         if data.combined and (
             data.current_role != "Player" or not data.linked_participant_id

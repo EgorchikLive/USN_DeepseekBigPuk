@@ -53,6 +53,30 @@ TOURNAMENT_DATA = {
     }],
 }
 
+LOCAL_TOURNAMENT_DATA = {
+    "tournaments": [{
+        "id": "tournament-01",
+        "title": "Локальный турнир",
+        "source_sheet": "Локальное расписание",
+        "format": "Экспресс",
+        "year": 2026,
+        "date": "13.06.2026",
+        "dates": ["13.06.2026"],
+        "problematic_slots": None,
+        "applications": [],
+        "schedule": [{
+            "id": "tournament-01-slot-1",
+            "time": "06:20–06:55",
+            "phase": "Группа А",
+            "date": "13.06.2026",
+            "match_count": 1,
+            "match_numbers": ["1"],
+            "judge_ids": [],
+            "assigned_judge_count": 0,
+        }],
+    }],
+}
+
 
 class LLMIntegrationTests(unittest.IsolatedAsyncioTestCase):
     def test_allocate_endpoint_uses_schedule_from_usn_api(self):
@@ -134,6 +158,83 @@ class LLMIntegrationTests(unittest.IsolatedAsyncioTestCase):
             {"general": 5, "reserve": 1},
         )
         self.assertEqual(response.json()["summary"]["game_slot_count"], 2)
+
+    def test_spreadsheet_fallback_saves_and_lists_local_voter_registration(self):
+        test_engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(test_engine)
+        test_session = sessionmaker(bind=test_engine, expire_on_commit=False)
+
+        def override_get_db():
+            session = test_session()
+            try:
+                yield session
+            finally:
+                session.close()
+
+        app.dependency_overrides[get_db] = override_get_db
+        try:
+            with (
+                patch.dict(os.environ, {"USN_DATA_SOURCE": "spreadsheet"}),
+                patch(
+                    "app.services.usn_api.get_spreadsheet_data",
+                    new=AsyncMock(return_value=LOCAL_TOURNAMENT_DATA),
+                ),
+            ):
+                client = TestClient(app)
+                response = client.post(
+                    "/api/v1/registration/",
+                    json={
+                        "competition_id": "tournament-01",
+                        "email": "local-voter@example.com",
+                        "phone": "+70000000000",
+                        "full_name": "Локальный Участник",
+                        "club": "USN",
+                        "city": "Москва",
+                        "current_role": "Voter",
+                        "time_slot_ids": [1],
+                    },
+                )
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()["storage_mode"], "local")
+
+                profile_response = client.post(
+                    "/api/v1/registration/check-email",
+                    json={
+                        "competition_id": "tournament-01",
+                        "email": "local-voter@example.com",
+                    },
+                )
+                self.assertTrue(profile_response.json()["exists"])
+                self.assertIsNone(profile_response.json()["registration"])
+
+                tournament_response = client.get(
+                    "/api/v1/spreadsheet/tournaments/tournament-01"
+                )
+                self.assertEqual(tournament_response.status_code, 200)
+                application = tournament_response.json()["applications"][0]
+                self.assertTrue(application["judge_id"].startswith("LOCAL_"))
+                self.assertEqual(application["user_id"], application["judge_id"])
+                self.assertEqual(
+                    application["availability"][0]["answer"],
+                    "06:20–06:55",
+                )
+                allocation_response = client.post(
+                    "/api/v1/allocation/propose",
+                    json={"tournament_id": "tournament-01"},
+                )
+                self.assertEqual(allocation_response.status_code, 200)
+                self.assertTrue(
+                    allocation_response.json()["slots"][0]["panels"]["general"][
+                        "judge_ids"
+                    ][0].startswith("LOCAL_")
+                )
+        finally:
+            app.dependency_overrides.pop(get_db, None)
+            test_engine.dispose()
 
     def test_organizer_decision_is_saved_and_loaded_from_database(self):
         test_engine = create_engine(

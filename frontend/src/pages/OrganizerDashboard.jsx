@@ -314,7 +314,7 @@ export default function OrganizerDashboard() {
       </header>
 
       {loadingTournament && (
-        <p className="spreadsheet-state">Загружаем расписание из USN API...</p>
+        <p className="spreadsheet-state">Загружаем расписание...</p>
       )}
       {tournamentError && (
         <p className="spreadsheet-state error" role="alert">{tournamentError}</p>
@@ -346,7 +346,9 @@ export default function OrganizerDashboard() {
               <div className="organizer-panel-heading">
                 <div>
                   <h2>Сетка расписания</h2>
-                  <p className="organizer-source-meta">Источник: USN API</p>
+                  <p className="organizer-source-meta">
+                    Источник: {tournament.source_sheet || 'настроенный источник'}
+                  </p>
                 </div>
                 <span className="organizer-source-tag">{schedule.length} слотов</span>
               </div>

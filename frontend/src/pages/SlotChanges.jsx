@@ -74,7 +74,7 @@ export default function SlotChanges() {
             </section>
             <section>
               <h2>Данные турнира:</h2>
-              <p>{tournament?.title || 'Турнир из USN API'}</p>
+              <p>{tournament?.title || 'Выбранный турнир'}</p>
               <p>{tournament?.dates?.join(' · ') || 'Дата не указана'}</p>
               {tournament?.dates?.length > 1 && (
                 <p>Выберите дату для каждого доступного слота.</p>

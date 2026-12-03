@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, EmailStr, Field
 
@@ -32,6 +32,7 @@ class RegistrationResponse(BaseModel):
     status: str
     updated_at: str | None = None
     user_id: int | None = None
+    storage_mode: Literal["usn_api", "local"] = "usn_api"
 
 
 class EmailCheckRequest(BaseModel):

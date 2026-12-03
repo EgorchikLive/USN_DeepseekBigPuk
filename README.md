@@ -11,6 +11,7 @@ participant profiles to the existing organizer UI.
 Configure these values in the root `.env` used by Docker Compose:
 
 ```env
+USN_DATA_SOURCE=usn_api
 USN_API_BASE_URL=https://devcompetition.usnexpert.com/api
 USN_API_USERNAME=<service-account-username>
 USN_API_PASSWORD=<service-account-password>
@@ -33,6 +34,13 @@ The integration uses `GET /competitions/`, `GET /competitions/{id}/`,
 email, creates or updates the profile, then submits the application and any
 selected voter time slots.
 
+For a working local fallback without USN API credentials, set
+`USN_DATA_SOURCE=spreadsheet`. Tournament schedules and existing judge
+availability are loaded from the legacy workbook; new registrations and
+organizer decisions are stored in the VM's PostgreSQL database and are not
+synchronized to the USN API. Switch back to `usn_api` only after credentials
+are configured.
+
 The current Swagger does not provide `GET /users/{user_id}/` or include user
 profiles in application-list responses. Organizer pages therefore show
 application and participant IDs, status, and submitted availability rather
@@ -53,9 +61,11 @@ Create a root `.env` file and keep it out of version control:
 
 ```env
 POSTGRES_PASSWORD=<URL-safe-database-password>
+USN_DATA_SOURCE=usn_api
 USN_API_BASE_URL=https://devcompetition.usnexpert.com/api
 USN_API_USERNAME=<service-account-username>
 USN_API_PASSWORD=<service-account-password>
+USN_SPREADSHEET_ID=1Un-L9XztvhbszdjqNG3Ej4NAcmiBD2ph1ZTtH5n4sEI
 YANDEX_API_KEY=
 YANDEX_FOLDER_ID=
 ```
@@ -73,8 +83,9 @@ Adminer, if needed, is available at `http://localhost:8080` from the Docker
 host only. Set the Yandex variables in the root `.env` to enable LLM
 explanations; deterministic proposals do not require LLM credentials.
 
-The PostgreSQL database stores organizer drafts. Registration profiles and
-applications are stored by the external USN API.
+PostgreSQL stores organizer drafts and, in spreadsheet fallback mode, local
+registration profiles and availability. In `usn_api` mode, registration
+profiles and applications are stored by the external USN API.
 
 ### Deploy to a Yandex Cloud VM
 

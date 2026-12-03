@@ -30,7 +30,7 @@ export default function TournamentsList() {
       <div className="tournament-page">
         <div className="tournament-heading">
           <h1>Список турниров</h1>
-          <p>Расписания и данные турниров из USN API</p>
+          <p>Расписания и данные турниров</p>
         </div>
         {loading && <p className="spreadsheet-state">Загружаем турниры...</p>}
         {error && <p className="spreadsheet-state error" role="alert">{error}</p>}
@@ -67,7 +67,7 @@ export default function TournamentsList() {
         )}
         <div className="tournament-footer">
           <Link to="/"><strong>← К старту</strong></Link>
-          <span>Источник данных: USN API</span>
+          <span>Источник данных настроен организатором</span>
         </div>
       </div>
     </Layout>

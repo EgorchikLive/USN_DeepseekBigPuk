@@ -46,7 +46,7 @@ export default function JudgeApplications() {
   const groupedApplications = useMemo(() => {
     const groups = new Map();
     for (const application of applications) {
-      const title = application.tournament_title || tournament?.title || 'Турнир из USN API';
+      const title = application.tournament_title || tournament?.title || 'Турнир';
       if (!groups.has(title)) groups.set(title, []);
       groups.get(title).push(application);
     }
@@ -58,7 +58,7 @@ export default function JudgeApplications() {
       <div className="judge-applications-page">
         <div className="judge-applications-toolbar">
           <button onClick={() => navigate(organizerPath)}>← Назад</button>
-          <span>Заявки из USN API · {applications.length}</span>
+          <span>Заявки участников · {applications.length}</span>
         </div>
         {tournament && (
           <p className="judge-applications-tournament">

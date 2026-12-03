@@ -1,5 +1,7 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
 
+from app.core.database import get_db
 from app.services.usn_api import (
     USNAPIError,
     get_tournament as load_tournament,
@@ -18,25 +20,28 @@ def _raise_api_error(exc: USNAPIError) -> None:
 
 
 @router.get("/spreadsheet/tournaments")
-async def list_tournaments():
+async def list_tournaments(db: Session = Depends(get_db)):
     try:
-        return {"tournaments": await load_tournaments()}
+        return {"tournaments": await load_tournaments(db)}
     except USNAPIError as exc:
         _raise_api_error(exc)
 
 
 @router.get("/spreadsheet/applications")
-async def list_all_judge_applications():
+async def list_all_judge_applications(db: Session = Depends(get_db)):
     try:
-        return {"applications": await load_applications()}
+        return {"applications": await load_applications(db=db)}
     except USNAPIError as exc:
         _raise_api_error(exc)
 
 
 @router.get("/spreadsheet/applications/{application_id}")
-async def get_any_judge_application(application_id: str):
+async def get_any_judge_application(
+    application_id: str,
+    db: Session = Depends(get_db),
+):
     try:
-        applications = await load_applications()
+        applications = await load_applications(db=db)
     except USNAPIError as exc:
         _raise_api_error(exc)
     application = next(
@@ -49,17 +54,23 @@ async def get_any_judge_application(application_id: str):
 
 
 @router.get("/spreadsheet/tournaments/{tournament_id}")
-async def get_tournament(tournament_id: str):
+async def get_tournament(
+    tournament_id: str,
+    db: Session = Depends(get_db),
+):
     try:
-        return await load_tournament(tournament_id)
+        return await load_tournament(tournament_id, db)
     except USNAPIError as exc:
         _raise_api_error(exc)
 
 
 @router.get("/spreadsheet/tournaments/{tournament_id}/applications")
-async def list_judge_applications(tournament_id: str):
+async def list_judge_applications(
+    tournament_id: str,
+    db: Session = Depends(get_db),
+):
     try:
-        tournament = await load_tournament(tournament_id)
+        tournament = await load_tournament(tournament_id, db)
     except USNAPIError as exc:
         _raise_api_error(exc)
     return {"applications": tournament["applications"]}
@@ -68,9 +79,13 @@ async def list_judge_applications(tournament_id: str):
 @router.get(
     "/spreadsheet/tournaments/{tournament_id}/applications/{application_id}"
 )
-async def get_judge_application(tournament_id: str, application_id: str):
+async def get_judge_application(
+    tournament_id: str,
+    application_id: str,
+    db: Session = Depends(get_db),
+):
     try:
-        tournament = await load_tournament(tournament_id)
+        tournament = await load_tournament(tournament_id, db)
     except USNAPIError as exc:
         _raise_api_error(exc)
     application = next(

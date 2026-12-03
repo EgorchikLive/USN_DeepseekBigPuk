@@ -33,17 +33,19 @@ export default function RegistrationCheck() {
           <h2>{exists ? 'Профиль найден' : 'Профиль не найден'}</h2>
           <p className="subtitle">
             {exists
-              ? 'Профиль найден во внешней базе участников.'
+              ? data
+                ? 'Профиль найден в базе участников.'
+                : 'Заявка найдена. В локальном режиме данные профиля не подставляются автоматически — заполните анкету заново.'
               : 'Можно продолжить с новой анкетой.'}
           </p>
           <div className="demo-options">
             {exists ? (
               <>
                 <button className="demo-option success" onClick={() => navigate('/register/profile', {
-                  state: { email, competitionId, tournament, isNew: false, data },
+                  state: { email, competitionId, tournament, isNew: !data, data },
                 })}>
-                  <strong>Продолжить с найденным профилем</strong>
-                  проверьте загруженные поля
+                  <strong>{data ? 'Продолжить с найденным профилем' : 'Продолжить к анкете'}</strong>
+                  {data ? 'проверьте загруженные поля' : 'введите данные вручную'}
                 </button>
               </>
             ) : (

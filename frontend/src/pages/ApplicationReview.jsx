@@ -38,7 +38,10 @@ export default function ApplicationReview() {
         linked_participant_id: state.player || null,
         combined: Boolean(state.combined),
         time_slot_ids: state.role === 'judge'
-          ? (state.slots || []).map(Number)
+          ? (state.slots || []).map(slotId => {
+            const slot = tournament?.schedule?.find(item => item.id === slotId);
+            return Number(slot?.time_slot_id ?? slotId);
+          })
           : [],
       });
       navigate('/register/sent', {

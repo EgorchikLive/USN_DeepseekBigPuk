@@ -105,7 +105,7 @@ export default function JudgeSlots() {
           Отправить заявку
         </button>
         {selected.length > 0 && (
-          <p className="slots-note">Выбранные слоты будут записаны в заявку внешнего API.</p>
+          <p className="slots-note">Выбранные слоты будут записаны в заявку.</p>
         )}
       </div>
     </Layout>

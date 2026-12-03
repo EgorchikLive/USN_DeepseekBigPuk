@@ -42,7 +42,7 @@ export default function OrganizerTournaments() {
                 <span className="organizer-format">{item.format}</span>
                 <p>{item.dates.length ? item.dates.join(' · ') : 'Дата не указана'}</p>
                 <div className="organizer-count">
-                  <span>по данным USN API</span>
+                  <span>по данным настроенного источника</span>
                   <b>слотов доступности · {item.schedule_slot_count}</b>
                   <b>заявок судей · {item.judge_application_count}</b>
                 </div>
