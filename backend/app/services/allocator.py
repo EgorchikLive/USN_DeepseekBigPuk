@@ -1,4 +1,5 @@
 import re
+from collections import Counter
 from typing import Any
 
 
@@ -118,6 +119,7 @@ def _slot_assignment(
                 "shortage": required,
             },
         },
+        "available_candidate_count": 0,
         "reserve": {"judge_id": None, "required": requirements["reserve"]},
         "suggestions": {},
         "manual_baseline": {
@@ -147,6 +149,14 @@ def allocate_tournament(tournament: dict[str, Any]) -> dict[str, Any]:
         slot["id"]: _slot_assignment(slot, requirements)
         for slot in slots
     }
+    available_slot_counts = {
+        str(application["judge_id"]): sum(
+            judge_available(application, slot) for slot in slots
+        )
+        for application in applications
+        if application.get("judge_id")
+    }
+    assignment_counts: Counter[str] = Counter()
     used_in_slot: dict[str, set[str]] = {
         slot["id"]: set() for slot in slots
     }
@@ -173,17 +183,33 @@ def allocate_tournament(tournament: dict[str, Any]) -> dict[str, Any]:
             for occupied_id, assigned_interval in occupied
         )
 
+    def candidate_priority(application: dict[str, Any]) -> tuple:
+        user_id = str(application["judge_id"])
+        available_slots = available_slot_counts[user_id]
+        assigned_slots = assignment_counts[user_id]
+        return (
+            assigned_slots / max(available_slots, 1),
+            assigned_slots,
+            available_slots,
+            *_candidate_order(application),
+        )
+
     for slot in ordered_slots:
         assignment = assignments[slot["id"]]
+        assignment["available_candidate_count"] = sum(
+            judge_available(application, slot)
+            for application in applications
+        )
         candidates = sorted(
             (application for application in applications if eligible(application, slot)),
-            key=_candidate_order,
+            key=candidate_priority,
         )
         panel = assignment["panels"]["general"]
         for application in candidates[:panel["required"]]:
             user_id = str(application["judge_id"])
             panel["judge_ids"].append(user_id)
             used_in_slot[slot["id"]].add(user_id)
+            assignment_counts[user_id] += 1
             interval = _minutes(slot.get("time", ""))
             if interval:
                 occupied.append((user_id, interval))
@@ -191,12 +217,13 @@ def allocate_tournament(tournament: dict[str, Any]) -> dict[str, Any]:
 
         reserve_candidates = sorted(
             (application for application in applications if eligible(application, slot)),
-            key=_candidate_order,
+            key=candidate_priority,
         )
         if reserve_candidates:
             reserve_id = str(reserve_candidates[0]["judge_id"])
             assignment["reserve"]["judge_id"] = reserve_id
             used_in_slot[slot["id"]].add(reserve_id)
+            assignment_counts[reserve_id] += 1
             interval = _minutes(slot.get("time", ""))
             if interval:
                 occupied.append((reserve_id, interval))
@@ -285,6 +312,11 @@ def allocate_tournament(tournament: dict[str, Any]) -> dict[str, Any]:
             ],
         }
 
+    relative_loads = [
+        assignment_counts[user_id] / available_slots
+        for user_id, available_slots in available_slot_counts.items()
+        if available_slots
+    ]
     return {
         "tournament_id": tournament["id"],
         "tournament_format": tournament.get("format"),
@@ -301,5 +333,15 @@ def allocate_tournament(tournament: dict[str, Any]) -> dict[str, Any]:
                 + bool(assignment["reserve"]["judge_id"])
                 for assignment in assignments.values()
             ),
+        },
+        "workload_summary": {
+            "available_candidate_count": len(relative_loads),
+            "assigned_candidate_count": len(assignment_counts),
+            "min_assignments": min(assignment_counts.values(), default=0),
+            "max_assignments": max(assignment_counts.values(), default=0),
+            "min_relative_load": round(min(relative_loads), 2)
+            if relative_loads else 0,
+            "max_relative_load": round(max(relative_loads), 2)
+            if relative_loads else 0,
         },
     }

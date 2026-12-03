@@ -31,6 +31,35 @@ class OrganizerDecisionRequest(BaseModel):
     allocation: dict | None = None
 
 
+def _recommendation_context(
+    allocation: dict[str, Any],
+    selected_slot_id: str | None,
+) -> dict[str, Any]:
+    slots = []
+    selected_slot = None
+    for slot in allocation["slots"]:
+        panel = slot["panels"]["general"]
+        summary = {
+            "time": slot["time"],
+            "phase": slot["phase"],
+            "available_candidate_count": slot["available_candidate_count"],
+            "required_judge_count": panel["required"],
+            "recommended_judge_count": len(panel["judge_ids"]),
+            "shortage": panel["shortage"],
+            "reserve_filled": slot["reserve"]["judge_id"] is not None,
+        }
+        slots.append(summary)
+        if slot["slot_id"] == selected_slot_id:
+            selected_slot = summary
+
+    return {
+        "requirements": allocation["requirements"],
+        "workload": allocation["workload_summary"],
+        "slots": slots,
+        "selected_slot": selected_slot,
+    }
+
+
 async def _get_tournament(
     tournament_id: str,
 ) -> dict[str, Any]:
@@ -173,6 +202,10 @@ async def run_allocation(request: AllocationRequest):
             summary,
             request.action,
             selected_slot=llm_selected_slot,
+            recommendations=_recommendation_context(
+                allocation,
+                request.selected_slot_id,
+            ),
         )
     except LLMNotConfiguredError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc

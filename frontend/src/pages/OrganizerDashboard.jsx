@@ -626,9 +626,11 @@ export default function OrganizerDashboard() {
                 if (!proposedSlot) return null;
                 return (
                   <div className="organizer-ai-explanation">
-                    <h4>Черновое распределение по правилам</h4>
+                    <h4>Черновые рекомендации по составу</h4>
                     <p className="organizer-ai-summary">
-                      Рейтинги не используются. Слот: {proposedSlot.time}; статус: {proposedSlot.status === 'proposed' ? 'предложение укомплектовано' : 'нужна проверка'}.
+                      Учитываются доступность, отсутствие пересечений и баланс нагрузки относительно числа доступных слотов; рейтинги не используются.
+                      {' '}По заявкам доступны: {proposedSlot.available_candidate_count}.
+                      {' '}Слот: {proposedSlot.time}; статус: {proposedSlot.status === 'proposed' ? 'предложение укомплектовано' : 'нужна проверка'}.
                     </p>
                     {Object.entries(proposedSlot.panels).map(([panel, details]) => (
                       <div className="organizer-ai-summary" key={panel}>

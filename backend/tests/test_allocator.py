@@ -53,6 +53,45 @@ class AllocatorTests(unittest.TestCase):
         self.assertEqual(assigned, ["1", "2", "3", "4", "5"])
         self.assertEqual(assignment["reserve"]["judge_id"], "6")
 
+    def test_balances_assignments_across_available_judges(self):
+        applicants = [
+            application(str(index), answer="06:00-09:00")
+            for index in range(12)
+        ]
+        tournament = {
+            "id": "tournament-01",
+            "format": "Экспресс",
+            "dates": ["13.06.2026"],
+            "schedule": [
+                slot("slot-1", "06:20-06:55"),
+                slot("slot-2", "06:55-07:30"),
+            ],
+            "applications": applicants,
+        }
+
+        result = allocate_tournament(tournament)
+        assignments = {
+            assignment["slot_id"]: assignment
+            for assignment in result["slots"]
+        }
+        first_slot_ids = (
+            assignments["slot-1"]["panels"]["general"]["judge_ids"]
+            + [assignments["slot-1"]["reserve"]["judge_id"]]
+        )
+        second_slot_ids = (
+            assignments["slot-2"]["panels"]["general"]["judge_ids"]
+            + [assignments["slot-2"]["reserve"]["judge_id"]]
+        )
+
+        self.assertEqual(first_slot_ids, [str(index) for index in range(6)])
+        self.assertEqual(second_slot_ids, [str(index) for index in range(6, 12)])
+        self.assertEqual(
+            result["workload_summary"]["assigned_candidate_count"],
+            12,
+        )
+        self.assertEqual(result["workload_summary"]["min_assignments"], 1)
+        self.assertEqual(result["workload_summary"]["max_assignments"], 1)
+
     def test_classic_uses_general_panel_without_profile_ratings(self):
         applicants = [
             application(str(index))

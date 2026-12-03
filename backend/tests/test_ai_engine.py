@@ -89,6 +89,16 @@ class LLMIntegrationTests(unittest.IsolatedAsyncioTestCase):
             analysis_mock.await_args.kwargs["selected_slot"]["time"],
             "06:55–07:30",
         )
+        self.assertEqual(
+            analysis_mock.await_args.kwargs["recommendations"]["selected_slot"][
+                "time"
+            ],
+            "06:55–07:30",
+        )
+        self.assertNotIn(
+            "slot_id",
+            analysis_mock.await_args.kwargs["recommendations"]["selected_slot"],
+        )
         self.assertNotIn(
             "slot_id",
             analysis_mock.await_args.kwargs["selected_slot"],
@@ -508,9 +518,42 @@ class LLMIntegrationTests(unittest.IsolatedAsyncioTestCase):
             ),
             transport=httpx.MockTransport(handler),
             selected_slot={"time": "06:20–06:55"},
+            recommendations={
+                "requirements": {"general": 5, "reserve": 1},
+                "workload": {
+                    "available_candidate_count": 8,
+                    "assigned_candidate_count": 5,
+                    "min_assignments": 1,
+                    "max_assignments": 1,
+                    "min_relative_load": 0.25,
+                    "max_relative_load": 0.5,
+                },
+                "slots": [{
+                    "time": "06:20–06:55",
+                    "phase": "Группа А",
+                    "available_candidate_count": 8,
+                    "required_judge_count": 5,
+                    "recommended_judge_count": 5,
+                    "shortage": 0,
+                    "reserve_filled": True,
+                }],
+                "selected_slot": {
+                    "time": "06:20–06:55",
+                    "available_candidate_count": 8,
+                    "required_judge_count": 5,
+                    "recommended_judge_count": 5,
+                    "shortage": 0,
+                    "reserve_filled": True,
+                },
+            },
         )
 
         user_content = request_payload["messages"][1]["content"]
+        recommendation_content = json.loads(user_content)["recommendations"]
+        self.assertEqual(
+            recommendation_content["selected_slot"]["shortage"],
+            0,
+        )
         self.assertNotIn("rating_summary", user_content)
         self.assertNotIn("slot-1", user_content)
         self.assertNotIn("JUDGE_", user_content)
