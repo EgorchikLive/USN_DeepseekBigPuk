@@ -60,7 +60,7 @@ export default function JudgeApplicationDetail() {
         <button className="judge-detail-back" onClick={() => navigate(returnTo)}>
           ← К ответам
         </button>
-        {loading && <p className="spreadsheet-state">Загружаем ответ из таблицы...</p>}
+        {loading && <p className="spreadsheet-state">Загружаем заявку из USN API...</p>}
         {error && <p className="spreadsheet-state error" role="alert">{error}</p>}
         {!loading && !error && application && (
           <>
@@ -72,14 +72,11 @@ export default function JudgeApplicationDetail() {
             </p>
             <div className="judge-detail-layout">
               <section className="judge-personal">
-                <h2>Данные из ответа</h2>
-                <ReadOnlyField label="ID судьи" value={application.judge_id} />
-                <ReadOnlyField label="Город" value={application.city} />
-                <ReadOnlyField label="Клуб / школа" value={application.club} />
-                <div className="judge-introduction">
-                  <span>Представление участникам</span>
-                  <p>{application.introduction || 'Не указано в таблице'}</p>
-                </div>
+                <h2>Данные заявки</h2>
+                <ReadOnlyField label="ID заявки" value={application.id} />
+                <ReadOnlyField label="ID участника" value={application.user_id} />
+                <ReadOnlyField label="Роль" value={application.role} />
+                <ReadOnlyField label="Статус" value={application.status} />
               </section>
 
               <section className="judge-detail-slots">
@@ -92,7 +89,7 @@ export default function JudgeApplicationDetail() {
                     </article>
                   ))
                 ) : (
-                  <p className="spreadsheet-state">Ответы о доступности не заполнены.</p>
+                  <p className="spreadsheet-state">Слоты доступности не указаны.</p>
                 )}
               </section>
             </div>
@@ -107,7 +104,7 @@ function ReadOnlyField({ label, value }) {
   return (
     <div className="judge-field">
       <span>{label}</span>
-      <div className="judge-readonly-value">{value || 'Не указано в таблице'}</div>
+      <div className="judge-readonly-value">{value || 'Не указано в API'}</div>
     </div>
   );
 }

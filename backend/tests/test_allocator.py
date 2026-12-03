@@ -28,27 +28,14 @@ class AllocatorTests(unittest.TestCase):
         )
         self.assertEqual(
             staffing_requirements("Классика"),
-            {
-                "hiring": 3,
-                "negotiating": 3,
-                "trusting": 3,
-                "reserve": 1,
-            },
+            {"general": 9, "reserve": 1},
         )
 
-    def test_allocates_lowest_rating_first_and_does_not_repeat_judges(self):
+    def test_allocates_by_user_id_and_does_not_repeat_users(self):
         applications = [
-            application(f"JUDGE_{index:03d}")
+            application(str(index))
             for index in range(1, 7)
         ]
-        ratings = {
-            f"JUDGE_{index:03d}": {
-                "hiring": float(index % 3 + 1),
-                "negotiating": float(index % 3 + 1),
-                "trusting": float(index % 3 + 1),
-            }
-            for index in range(1, 7)
-        }
         tournament = {
             "id": "tournament-01",
             "format": "Экспресс",
@@ -57,21 +44,18 @@ class AllocatorTests(unittest.TestCase):
             "applications": applications,
         }
 
-        result = allocate_tournament(tournament, ratings)
+        result = allocate_tournament(tournament)
         assignment = result["slots"][0]
         assigned = assignment["panels"]["general"]["judge_ids"]
 
         self.assertEqual(len(assigned), 5)
         self.assertEqual(len(set(assigned)), 5)
-        self.assertEqual(assignment["reserve"]["judge_id"], "JUDGE_005")
-        self.assertEqual(
-            assignment["panels"]["general"]["judge_ids"][:2],
-            ["JUDGE_003", "JUDGE_006"],
-        )
+        self.assertEqual(assigned, ["1", "2", "3", "4", "5"])
+        self.assertEqual(assignment["reserve"]["judge_id"], "6")
 
-    def test_classic_assigns_three_per_collegium_and_one_reserve(self):
+    def test_classic_uses_general_panel_without_profile_ratings(self):
         applicants = [
-            application(f"JUDGE_{index:03d}")
+            application(str(index))
             for index in range(10)
         ]
         tournament = {
@@ -80,31 +64,21 @@ class AllocatorTests(unittest.TestCase):
             "dates": ["13.06.2026"],
             "schedule": [{
                 **slot(),
-                "judge_ids": ["JUDGE_000", "JUDGE_009"],
+                "judge_ids": ["0", "9"],
             }],
             "applications": applicants,
         }
 
-        result = allocate_tournament(tournament, {})
+        result = allocate_tournament(tournament)
         assignment = result["slots"][0]
 
-        self.assertEqual(
-            {
-                panel: len(details["judge_ids"])
-                for panel, details in assignment["panels"].items()
-            },
-            {"hiring": 3, "negotiating": 3, "trusting": 3},
-        )
-        assigned = [
-            judge_id
-            for details in assignment["panels"].values()
-            for judge_id in details["judge_ids"]
-        ]
+        assigned = assignment["panels"]["general"]["judge_ids"]
         self.assertEqual(len(set(assigned)), 9)
-        self.assertEqual(assignment["reserve"]["judge_id"], "JUDGE_009")
+        self.assertEqual(assigned, [str(index) for index in range(9)])
+        self.assertEqual(assignment["reserve"]["judge_id"], "9")
         self.assertEqual(
             assignment["comparison"]["retained_judge_ids"],
-            ["JUDGE_000", "JUDGE_009"],
+            ["0", "9"],
         )
 
     def test_availability_requires_matching_time_and_date(self):
@@ -137,7 +111,7 @@ class AllocatorTests(unittest.TestCase):
             "applications": [judge],
         }
 
-        result = allocate_tournament(tournament, {})
+        result = allocate_tournament(tournament)
         assignments = {item["slot_id"]: item for item in result["slots"]}
 
         self.assertEqual(
@@ -164,38 +138,12 @@ class AllocatorTests(unittest.TestCase):
             ],
         }
 
-        result = allocate_tournament(tournament, {})
+        result = allocate_tournament(tournament)
 
         self.assertEqual(
             result["slots"][0]["panels"]["general"]["judge_ids"],
             [],
         )
-
-    def test_company_conflict_excludes_a_judge(self):
-        applicants = [
-            {
-                **application("JUDGE_CONFLICT"),
-                "club": "USN Club",
-            },
-            application("JUDGE_CLEAR"),
-        ]
-        tournament = {
-            "id": "tournament-01",
-            "format": "Экспресс",
-            "dates": ["13.06.2026"],
-            "schedule": [{
-                **slot(),
-                "participants": ["Player from USN Club"],
-            }],
-            "applications": applicants,
-        }
-
-        result = allocate_tournament(tournament, {})
-        assigned = result["slots"][0]["panels"]["general"]["judge_ids"]
-
-        self.assertNotIn("JUDGE_CONFLICT", assigned)
-        self.assertIn("JUDGE_CLEAR", assigned)
-
 
 if __name__ == "__main__":
     unittest.main()

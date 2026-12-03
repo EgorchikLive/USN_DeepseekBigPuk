@@ -4,7 +4,13 @@ import Layout from '../components/Layout';
 export default function RegistrationCheck() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { email, competitionId, tournament, exists = false, data } = location.state || {};
+  const {
+    email,
+    competitionId,
+    tournament,
+    exists = false,
+    data,
+  } = location.state || {};
 
   // Если перешли по прямой ссылке, возвращаем на старт
   if (!email) {
@@ -27,7 +33,7 @@ export default function RegistrationCheck() {
           <h2>{exists ? 'Профиль найден' : 'Профиль не найден'}</h2>
           <p className="subtitle">
             {exists
-              ? 'Для этого турнира уже есть сохранённые данные.'
+              ? 'Профиль найден во внешней базе участников.'
               : 'Можно продолжить с новой анкетой.'}
           </p>
           <div className="demo-options">
@@ -38,12 +44,6 @@ export default function RegistrationCheck() {
                 })}>
                   <strong>Продолжить с найденным профилем</strong>
                   проверьте загруженные поля
-                </button>
-                <button className="demo-option" onClick={() => navigate('/register/already', {
-                  state: { competitionId, tournament, data },
-                })}>
-                  <strong>Перейти к существующей заявке</strong>
-                  статус из базы регистрации
                 </button>
               </>
             ) : (

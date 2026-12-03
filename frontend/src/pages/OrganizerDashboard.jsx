@@ -295,7 +295,7 @@ export default function OrganizerDashboard() {
               {tournament.title}
             </div>
             <span className="organizer-header-count">
-              Судей в расписании <b>{assignedJudgeCount}</b>
+              Участников назначено <b>{assignedJudgeCount}</b>
             </span>
             <span className="organizer-header-count">
               Без назначений <b>{unassignedSlotCount}</b>
@@ -314,7 +314,7 @@ export default function OrganizerDashboard() {
       </header>
 
       {loadingTournament && (
-        <p className="spreadsheet-state">Загружаем расписание из таблицы...</p>
+        <p className="spreadsheet-state">Загружаем расписание из USN API...</p>
       )}
       {tournamentError && (
         <p className="spreadsheet-state error" role="alert">{tournamentError}</p>
@@ -331,7 +331,7 @@ export default function OrganizerDashboard() {
             </div>
             <strong>{tournament.format}</strong>
             <span className="organizer-response-count">
-              Ответы судей · <b>{applications.length}</b>
+              Заявки судей · <b>{applications.length}</b>
             </span>
           </section>
 
@@ -346,14 +346,14 @@ export default function OrganizerDashboard() {
               <div className="organizer-panel-heading">
                 <div>
                   <h2>Сетка расписания</h2>
-                  <p className="organizer-source-meta">Источник: Google Sheets</p>
+                  <p className="organizer-source-meta">Источник: USN API</p>
                 </div>
                 <span className="organizer-source-tag">{schedule.length} слотов</span>
               </div>
 
               {tournament.problematic_slots && (
                 <details className="organizer-problem-note">
-                  <summary>Заметка из таблицы</summary>
+                  <summary>Примечание турнира</summary>
                   <p>{tournament.problematic_slots}</p>
                 </details>
               )}
@@ -383,7 +383,7 @@ export default function OrganizerDashboard() {
                             }}
                           >
                             <strong>{slot.time || 'Время не указано'}</strong>
-                            <span>{slot.assigned_judge_count} суд.</span>
+                            <span>{slot.assigned_judge_count} назначено</span>
                           </button>
                         ))}
                       </div>
@@ -414,7 +414,7 @@ export default function OrganizerDashboard() {
               {unassignedSlotCount > 0 && (
                 <p className="organizer-unassigned-note">
                   <AlertTriangle size={15} />
-                  Игровых слотов без назначений: {unassignedSlotCount}. Норма судей на слот в источнике не указана.
+                  Игровых слотов без назначений: {unassignedSlotCount}. Проектная норма: 5 судей для экспресса или 9 для остальных форматов, плюс резерв.
                 </p>
               )}
             </section>
@@ -437,7 +437,7 @@ export default function OrganizerDashboard() {
               </div>
 
               <p className="organizer-local-note">
-                Нажмите «Сохранить сценарий», чтобы сохранить решение в сервисе. В Google Sheets оно не записывается.
+                Черновик сохраняется в панели организатора. Внешние назначения турнира не изменяются.
               </p>
 
               {selectedSlot ? (
@@ -470,11 +470,11 @@ export default function OrganizerDashboard() {
                                   },
                                 )}
                               >
-                                <b>{judgeId}</b>
+                                <b>ID участника: {judgeId}</b>
                                 <small>
                                   {application
-                                    ? [application.city, application.club].filter(Boolean).join(' · ') || 'Профиль без города и клуба'
-                                    : 'Ответ не найден'}
+                                    ? `ID заявки: ${application.id}`
+                                    : 'Заявка не найдена'}
                                 </small>
                               </button>
                               <button
@@ -529,9 +529,9 @@ export default function OrganizerDashboard() {
                                   },
                                 )}
                               >
-                                <b>{application.judge_id}</b>
+                                <b>ID участника: {application.user_id}</b>
                                 <small>
-                                  {[application.city, application.club].filter(Boolean).join(' · ') || 'Профиль без города и клуба'}
+                                  ID заявки: {application.id} · доступно слотов: {application.availability.length}
                                 </small>
                                 <small>
                                   {assignedJudgeIds.has(String(application.judge_id))
@@ -592,9 +592,9 @@ export default function OrganizerDashboard() {
               <div className="organizer-shortage-alert">
                 <div><AlertTriangle size={18} /> Источник анализа</div>
                 <p>
-                  Анализ строится по расписанию из таблицы; локальные изменения сценария в него не передаются.
+                  Анализ использует расписание из USN API; локальные изменения сценария в него не передаются.
                 </p>
-                <small>Имена, контакты и индивидуальные ответы судей в LLM не отправляются.</small>
+                <small>Профили и рейтинги участников API не предоставляет. Идентификаторы и персональные данные в LLM не отправляются.</small>
               </div>
 
               <div className="organizer-ai-explanation">
@@ -605,7 +605,7 @@ export default function OrganizerDashboard() {
                   ) : aiError ? (
                     <p className="organizer-ai-error" role="alert">{aiError}</p>
                   ) : loadingAnalysis ? (
-                    <p>Сопоставляем расписание с агрегированными оценками из таблицы.</p>
+                    <p>Сопоставляем доступность из заявок с расписанием турнира.</p>
                   ) : (
                     <p className="organizer-ai-hint">
                       Выберите слот для анализа или запустите анализ всего расписания.
@@ -628,7 +628,7 @@ export default function OrganizerDashboard() {
                   <div className="organizer-ai-explanation">
                     <h4>Черновое распределение по правилам</h4>
                     <p className="organizer-ai-summary">
-                      Оценка 1 — лучшая. В слоте: {proposedSlot.time}; статус: {proposedSlot.status === 'proposed' ? 'предложение укомплектовано' : 'нужна проверка'}.
+                      Рейтинги не используются. Слот: {proposedSlot.time}; статус: {proposedSlot.status === 'proposed' ? 'предложение укомплектовано' : 'нужна проверка'}.
                     </p>
                     {Object.entries(proposedSlot.panels).map(([panel, details]) => (
                       <div className="organizer-ai-summary" key={panel}>
@@ -647,7 +647,7 @@ export default function OrganizerDashboard() {
                     ))}
                     <p className="organizer-ai-summary">
                       Резерв: {proposedSlot.reserve.judge_id || 'не найден'}.
-                      {' '}Подтвердите предложения вручную; Google Sheets не изменяется.
+                      {' '}Подтвердите предложения вручную; внешние назначения не изменяются.
                     </p>
                     {proposedSlot.suggestions.reserve?.length > 0 && (
                       <p className="organizer-ai-summary">

@@ -20,7 +20,7 @@ export default function AlreadyRegistered() {
             <span>ID заявки: {data?.id || 'не указан'}</span>
             <span>статус заявки: {data?.status || 'не указан'}</span>
           </div>
-          <button className="primary-button" style={{ width: 220 }} onClick={() => navigate('/applications')}>Мои заявки</button>
+          <button className="primary-button" style={{ width: 220 }} onClick={() => navigate('/tournaments')}>К турнирам</button>
         </div>
       </div>
     </Layout>

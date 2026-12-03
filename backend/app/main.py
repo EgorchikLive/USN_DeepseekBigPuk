@@ -25,7 +25,7 @@ app.add_middleware(
 
 app.include_router(registrations.router, prefix="/api/v1/registration", tags=["Регистрация"])
 app.include_router(ai_engine.router, prefix="/api/v1", tags=["ИИ-распределение"])
-app.include_router(spreadsheet.router, prefix="/api/v1", tags=["Таблица турниров"])
+app.include_router(spreadsheet.router, prefix="/api/v1", tags=["Данные турниров"])
 
 @app.get("/health")
 def health_check():

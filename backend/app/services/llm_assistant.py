@@ -40,11 +40,17 @@ class LLMServiceError(Exception):
     pass
 
 
+def _schedule_summary(slot: dict | None) -> dict | None:
+    if slot is None:
+        return None
+    fields = ("time", "phase", "match_count", "assigned_judge_count")
+    return {field: slot[field] for field in fields if field in slot}
+
+
 async def generate_allocation_analysis(
     matrix: list[dict],
     summary: dict,
     action: str,
-    ratings_summary: list[dict],
     settings: LLMSettings | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
     selected_slot: dict | None = None,
@@ -82,27 +88,28 @@ async def generate_allocation_analysis(
     )
     context = {
         "action": action_label,
-        "schedule": matrix,
+        "schedule": [
+            slot_summary for slot in matrix
+            if (slot_summary := _schedule_summary(slot)) is not None
+        ],
         "totals": summary,
-        "rating_summary_from_spreadsheet": ratings_summary,
-        "selected_slot": selected_slot,
+        "selected_slot": _schedule_summary(selected_slot),
     }
     messages = [
         {
             "role": "system",
             "content": (
                 "Ты аналитический помощник организатора турнира. "
-                "Используй только расписание и агрегированные оценки из таблицы. "
+                "Используй только расписание и агрегированные показатели слотов. "
                 "Если передан selected_slot, начни с его подробного разбора. "
                 "Сначала укажи краткий вывод, затем дай от 1 до 3 конкретных "
-                "рекомендаций на русском языке. Не выдумывай имена, кандидатов, "
-                "доступность или факты, которых нет во входных данных. "
-                "Таблица не задаёт требуемое число судей на слот: не называй "
+                "рекомендаций на русском языке. Не выдумывай имена, кандидатов "
+                "или факты, которых нет во входных данных. Не делай выводов "
+                "о компетенциях или рейтингах участников. "
+                "Источник не задаёт требуемое число судей на слот: не называй "
                 "слоты дефицитными и не делай вывод о достаточности состава. "
                 "Число назначенных судей — только факт назначения в расписании. "
-                "Оценки показывают распределение баллов 1–3 и не подтверждают "
-                "доступность конкретных судей. Если данных недостаточно для "
-                "решения, явно укажи это."
+                "Если данных недостаточно для решения, явно укажи это."
             ),
         },
         {

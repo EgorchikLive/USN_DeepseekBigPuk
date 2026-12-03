@@ -1,5 +1,8 @@
+import { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import Layout from '../components/Layout';
+import apiClient from '../api/client';
+import { getSpreadsheetError } from '../api/spreadsheet';
 
 export default function ApplicationReview() {
   const navigate = useNavigate();
@@ -7,10 +10,46 @@ export default function ApplicationReview() {
   const state = location.state || {};
   const tournament = state.tournament;
   const profile = state.profile || {};
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
   const format = tournament?.format || 'Формат не указан';
   const roleLabels = { adviser: 'Секундант', player: 'Игрок', viewer: 'Зритель', judge: 'Судья' };
   const roleLabel = roleLabels[state.role] || 'Игрок';
   const teamRole = format.toLowerCase().includes('команд');
+
+  const submitApplication = async () => {
+    setSubmitting(true);
+    setError('');
+    try {
+      const currentRole = state.role === 'judge'
+        ? 'Voter'
+        : state.role.charAt(0).toUpperCase() + state.role.slice(1);
+      const { data: application } = await apiClient.post('/registration/', {
+        competition_id: String(state.competitionId || tournament?.id || ''),
+        email: profile.email,
+        phone: profile.phone,
+        full_name: profile.full_name,
+        company: profile.company,
+        club: profile.club,
+        position: profile.position,
+        country: profile.country,
+        city: profile.city,
+        current_role: currentRole,
+        linked_participant_id: state.player || null,
+        combined: Boolean(state.combined),
+        time_slot_ids: state.role === 'judge'
+          ? (state.slots || []).map(Number)
+          : [],
+      });
+      navigate('/register/sent', {
+        state: { ...state, roleLabel, application },
+      });
+    } catch (submitError) {
+      setError(getSpreadsheetError(submitError));
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   return (
     <Layout title="USN" rightContent={tournament?.format || 'Проверка заявки'}>
@@ -56,6 +95,7 @@ export default function ApplicationReview() {
             <Field label="Страна" value={profile.country} />
             <Field label="Город" value={profile.city} />
             <Field label="Компания" value={profile.company} />
+            <Field label="Клуб / школа" value={profile.club} />
             <Field label="Должность" value={profile.position} />
 
             {state.role === 'adviser' && (
@@ -72,11 +112,13 @@ export default function ApplicationReview() {
                 </div>
               </div>
             )}
+            {error && <p className="spreadsheet-state error" role="alert">{error}</p>}
             <button
               className="primary-button review-submit"
-              onClick={() => navigate('/register/sent', { state: { ...state, roleLabel } })}
+              disabled={submitting}
+              onClick={submitApplication}
             >
-              Сохранить / Отправить
+              {submitting ? 'Отправляем...' : 'Сохранить / Отправить'}
             </button>
           </div>
         </div>

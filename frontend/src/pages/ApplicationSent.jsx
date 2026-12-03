@@ -5,19 +5,22 @@ export default function ApplicationSent() {
   const navigate = useNavigate();
   const location = useLocation();
   const isJudge = location.state?.role === 'judge';
+  const application = location.state?.application;
 
   return (
     <Layout title="USN">
       <div className="sent-page">
         <div className="sent-circle">✓</div>
-        <h1>Форма подготовлена</h1>
+        <h1>Заявка отправлена</h1>
         <div className="sent-pills">
-          <span>Расписание загружено из Google Sheets</span>
+          <span>USN API</span>
+          {application?.id && <span>ID заявки: {application.id}</span>}
+          {application?.status && <span>Статус: {application.status}</span>}
         </div>
         <p className="sent-text">
           {isJudge
-            ? 'Выбранные слоты пока не записываются обратно в таблицу: её данные используются только для чтения.'
-            : 'Отправка заявок участников в Google Sheets пока не подключена.'}
+            ? 'Заявка и выбранные слоты отправлены во внешнюю систему турниров.'
+            : 'Заявка отправлена во внешнюю систему турниров.'}
         </p>
         <div className="sent-actions">
           <button className="primary-button" onClick={() => navigate('/tournaments')}>На главную</button>

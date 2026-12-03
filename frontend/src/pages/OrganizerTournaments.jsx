@@ -29,10 +29,10 @@ export default function OrganizerTournaments() {
     <Layout title="USN">
       <div className="organizer-tournaments">
         <h1>Список турниров</h1>
-        {loading && <p className="spreadsheet-state">Загружаем турниры из таблицы...</p>}
+        {loading && <p className="spreadsheet-state">Загружаем турниры...</p>}
         {error && <p className="spreadsheet-state error" role="alert">{error}</p>}
         {!loading && !error && tournaments.length === 0 && (
-          <p className="spreadsheet-state">В таблице не найдены турниры.</p>
+          <p className="spreadsheet-state">Турниры не найдены.</p>
         )}
         {!loading && !error && tournaments.length > 0 && (
           <div className="organizer-tournament-grid">
@@ -42,13 +42,13 @@ export default function OrganizerTournaments() {
                 <span className="organizer-format">{item.format}</span>
                 <p>{item.dates.length ? item.dates.join(' · ') : 'Дата не указана'}</p>
                 <div className="organizer-count">
-                  <span>по данным таблицы</span>
-                  <b>слотов расписания · {item.schedule_slot_count}</b>
-                  <b>ответов судей · {item.judge_application_count}</b>
+                  <span>по данным USN API</span>
+                  <b>слотов доступности · {item.schedule_slot_count}</b>
+                  <b>заявок судей · {item.judge_application_count}</b>
                 </div>
                 {item.problematic_slots && (
                   <details className="organizer-tournament-note">
-                    <summary>Заметка из таблицы</summary>
+                    <summary>Примечание турнира</summary>
                     <p>{item.problematic_slots}</p>
                   </details>
                 )}

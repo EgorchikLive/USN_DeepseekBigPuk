@@ -11,7 +11,7 @@ export default function JudgeSlots() {
   const [selected, setSelected] = useState([]);
   const [loading, setLoading] = useState(Boolean(tournamentId));
   const [error, setError] = useState(
-    tournamentId ? '' : 'Сначала выберите турнир из списка Google Sheets.',
+    tournamentId ? '' : 'Сначала выберите турнир из списка.',
   );
 
   useEffect(() => {
@@ -35,9 +35,7 @@ export default function JudgeSlots() {
   }, [tournamentId]);
 
   const slots = useMemo(
-    () => (tournament?.schedule || []).filter(
-      slot => slot.match_count > 0 || slot.assigned_judge_count > 0,
-    ),
+    () => tournament?.schedule || [],
     [tournament],
   );
   const toggle = slotId => {
@@ -65,23 +63,17 @@ export default function JudgeSlots() {
             <h2>Блок 3 · Доступность по слотам</h2>
             <span>Выбрано слотов: {selected.length} · минимум — 1</span>
           </div>
-          {tournament?.dates?.length > 0 && (
-            <p className="slots-source-dates">
-              Даты турнира: {tournament.dates.join(' · ')}.
-              {' '}Дата для каждого слота отдельно не указана.
-            </p>
-          )}
           {loading && <p className="spreadsheet-state">Загружаем расписание...</p>}
           {error && <p className="spreadsheet-state error" role="alert">{error}</p>}
           {!loading && !error && slots.length === 0 && (
-            <p className="spreadsheet-state">В расписании нет игровых слотов.</p>
+            <p className="spreadsheet-state">Нет доступных слотов для регистрации.</p>
           )}
           {!loading && !error && slots.length > 0 && (
             <section className="slots-day">
-              <h3>Игровые слоты из расписания</h3>
+              <h3>Доступные слоты турнира</h3>
               {slots.map(slot => (
                 <div className="slots-row" key={slot.id}>
-                  <strong>{slot.phase || 'Этап не указан'}</strong>
+                  <strong>{slot.date || 'Дата не указана'}</strong>
                   <div className="slots-list">
                     <button
                       type="button"
@@ -89,8 +81,8 @@ export default function JudgeSlots() {
                       aria-pressed={selected.includes(slot.id)}
                       onClick={() => toggle(slot.id)}
                     >
-                      <span className="slot-desktop-time">{slot.time}</span>
-                      <span className="slot-mobile-time">{slot.time.split(/[–-]/)[0]}</span>
+                      <span className="slot-desktop-time">{slot.time || 'Время не указано'}</span>
+                      <span className="slot-mobile-time">{slot.time?.split(/[–-]/)[0] || 'Время не указано'}</span>
                     </button>
                   </div>
                 </div>
@@ -113,7 +105,7 @@ export default function JudgeSlots() {
           Отправить заявку
         </button>
         {selected.length > 0 && (
-          <p className="slots-note">Доступность выбрана по слотам из Google Sheets.</p>
+          <p className="slots-note">Выбранные слоты будут записаны в заявку внешнего API.</p>
         )}
       </div>
     </Layout>

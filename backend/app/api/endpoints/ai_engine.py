@@ -15,10 +15,7 @@ from app.services.llm_assistant import (
     LLMServiceError,
     generate_allocation_analysis,
 )
-from app.services.spreadsheet_data import (
-    SpreadsheetDataError,
-    get_spreadsheet_data,
-)
+from app.services.usn_api import USNAPIError, get_tournament
 
 router = APIRouter()
 
@@ -36,28 +33,21 @@ class OrganizerDecisionRequest(BaseModel):
 
 async def _get_tournament(
     tournament_id: str,
-) -> tuple[dict[str, Any], dict[str, Any]]:
+) -> dict[str, Any]:
     try:
-        data = await get_spreadsheet_data()
-    except SpreadsheetDataError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-
-    tournament = next(
-        (item for item in data["tournaments"] if item["id"] == tournament_id),
-        None,
-    )
-    if tournament is None:
-        raise HTTPException(status_code=404, detail="Турнир не найден в таблице.")
-    return data, tournament
+        tournament = await get_tournament(tournament_id)
+    except USNAPIError as exc:
+        status_code = (
+            404 if exc.upstream_status_code == 404 else exc.status_code
+        )
+        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+    return tournament
 
 
 @router.post("/allocation/propose")
 async def propose_allocation(request: AllocationRequest):
-    data, tournament = await _get_tournament(request.tournament_id)
-    return allocate_tournament(
-        tournament,
-        data.get("ratings_by_judge", {}),
-    )
+    tournament = await _get_tournament(request.tournament_id)
+    return allocate_tournament(tournament)
 
 
 @router.get("/allocation/{tournament_id}/decisions")
@@ -80,7 +70,7 @@ async def save_organizer_decision(
     request: OrganizerDecisionRequest,
     db: Session = Depends(get_db),
 ):
-    _, tournament = await _get_tournament(tournament_id)
+    tournament = await _get_tournament(tournament_id)
     known_slot_ids = {
         slot["id"] for slot in tournament.get("schedule", [])
     }
@@ -117,12 +107,9 @@ async def save_organizer_decision(
 
 @router.post("/allocate")
 async def run_allocation(request: AllocationRequest):
-    data, tournament = await _get_tournament(request.tournament_id)
+    tournament = await _get_tournament(request.tournament_id)
 
-    allocation = allocate_tournament(
-        tournament,
-        data.get("ratings_by_judge", {}),
-    )
+    allocation = allocate_tournament(tournament)
     matrix = [
         {
             "slot_id": slot["id"],
@@ -159,15 +146,33 @@ async def run_allocation(request: AllocationRequest):
             None,
         )
         if selected_slot is None:
-            raise HTTPException(status_code=404, detail="Слот не найден в таблице.")
+            raise HTTPException(status_code=404, detail="Слот не найден в турнире.")
+    llm_matrix = [
+        {
+            "time": slot["time"],
+            "phase": slot["phase"],
+            "match_count": slot["match_count"],
+            "assigned_judge_count": slot["assigned_judge_count"],
+        }
+        for slot in matrix
+    ]
+    llm_selected_slot = (
+        {
+            "time": selected_slot["time"],
+            "phase": selected_slot["phase"],
+            "match_count": selected_slot["match_count"],
+            "assigned_judge_count": selected_slot["assigned_judge_count"],
+        }
+        if selected_slot
+        else None
+    )
 
     try:
         analysis = await generate_allocation_analysis(
-            matrix,
+            llm_matrix,
             summary,
             request.action,
-            ratings_summary=data["ratings_summary"],
-            selected_slot=selected_slot,
+            selected_slot=llm_selected_slot,
         )
     except LLMNotConfiguredError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc

@@ -30,12 +30,12 @@ export default function TournamentsList() {
       <div className="tournament-page">
         <div className="tournament-heading">
           <h1>Список турниров</h1>
-          <p>Расписания и данные турниров из Google Sheets</p>
+          <p>Расписания и данные турниров из USN API</p>
         </div>
-        {loading && <p className="spreadsheet-state">Загружаем турниры из таблицы...</p>}
+        {loading && <p className="spreadsheet-state">Загружаем турниры...</p>}
         {error && <p className="spreadsheet-state error" role="alert">{error}</p>}
         {!loading && !error && tournaments.length === 0 && (
-          <p className="spreadsheet-state">В таблице не найдены турниры.</p>
+          <p className="spreadsheet-state">Турниры не найдены.</p>
         )}
         {!loading && !error && tournaments.length > 0 && (
           <div className="tournament-grid">
@@ -43,14 +43,14 @@ export default function TournamentsList() {
               <article key={tournament.id} className="tournament-card">
                 <h2>{tournament.title}</h2>
                 <span className="format-pill">{tournament.format}</span>
-                <p className="tournament-desc">Лист: {tournament.source_sheet}</p>
+                <p className="tournament-desc">{tournament.source_sheet}</p>
                 <p className="tournament-date">
                   {tournament.dates.length ? tournament.dates.join(' · ') : 'Дата не указана'}
                 </p>
                 <div className="tournament-roles">
                   <div className="role-pills">
-                    <span>слотов расписания · {tournament.schedule_slot_count}</span>
-                    <span>ответов судей · {tournament.judge_application_count}</span>
+                    <span>слотов доступности · {tournament.schedule_slot_count}</span>
+                    <span>заявок судей · {tournament.judge_application_count}</span>
                   </div>
                 </div>
                 <button
@@ -67,7 +67,7 @@ export default function TournamentsList() {
         )}
         <div className="tournament-footer">
           <Link to="/"><strong>← К старту</strong></Link>
-          <span>Источник данных: Google Sheets</span>
+          <span>Источник данных: USN API</span>
         </div>
       </div>
     </Layout>

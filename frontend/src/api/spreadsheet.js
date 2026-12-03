@@ -33,7 +33,7 @@ export function getSpreadsheetError(error) {
     return error.response.data.detail;
   }
   if (error.response?.status) {
-    return `Ошибка API (${error.response.status}). Не удалось загрузить данные таблицы.`;
+    return `Ошибка API (${error.response.status}). Не удалось загрузить данные турнира.`;
   }
   return 'Backend недоступен. Проверьте, что FastAPI запущен.';
 }

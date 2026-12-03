@@ -35,9 +35,7 @@ export default function SlotChanges() {
   }, [tournamentId]);
 
   const slots = useMemo(
-    () => (tournament?.schedule || []).filter(
-      slot => slot.match_count > 0 || slot.assigned_judge_count > 0,
-    ),
+    () => tournament?.schedule || [],
     [tournament],
   );
   const selectedSlots = slots.filter(slot => selected.includes(slot.id));
@@ -76,10 +74,10 @@ export default function SlotChanges() {
             </section>
             <section>
               <h2>Данные турнира:</h2>
-              <p>{tournament?.title || 'Турнир из Google Sheets'}</p>
+              <p>{tournament?.title || 'Турнир из USN API'}</p>
               <p>{tournament?.dates?.join(' · ') || 'Дата не указана'}</p>
               {tournament?.dates?.length > 1 && (
-                <p>В листе нет привязки даты к каждому отдельному слоту.</p>
+                <p>Выберите дату для каждого доступного слота.</p>
               )}
             </section>
           </aside>
@@ -87,12 +85,12 @@ export default function SlotChanges() {
           <section className="slot-change-card">
             <div className="slot-change-card-header">
               <h2>Доступные слоты</h2>
-              <span>Выберите слоты из расписания таблицы</span>
+              <span>Выберите слоты доступности турнира</span>
             </div>
             {loading && <p className="spreadsheet-state">Загружаем расписание...</p>}
             {error && <p className="spreadsheet-state error" role="alert">{error}</p>}
             {!loading && !error && slots.length === 0 && (
-              <p className="spreadsheet-state">В расписании нет игровых слотов.</p>
+              <p className="spreadsheet-state">Нет доступных слотов.</p>
             )}
             {!loading && !error && slots.map(slot => (
               <div className="slot-change-row" key={slot.id}>

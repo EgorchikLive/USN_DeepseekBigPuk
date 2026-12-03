@@ -46,7 +46,7 @@ export default function JudgeApplications() {
   const groupedApplications = useMemo(() => {
     const groups = new Map();
     for (const application of applications) {
-      const title = application.tournament_title || tournament?.title || 'Турнир из таблицы';
+      const title = application.tournament_title || tournament?.title || 'Турнир из USN API';
       if (!groups.has(title)) groups.set(title, []);
       groups.get(title).push(application);
     }
@@ -58,17 +58,17 @@ export default function JudgeApplications() {
       <div className="judge-applications-page">
         <div className="judge-applications-toolbar">
           <button onClick={() => navigate(organizerPath)}>← Назад</button>
-          <span>Ответы из таблицы · {applications.length}</span>
+          <span>Заявки из USN API · {applications.length}</span>
         </div>
         {tournament && (
           <p className="judge-applications-tournament">
             {tournament.title} · {tournament.format}
           </p>
         )}
-        {loading && <p className="spreadsheet-state">Загружаем ответы судей...</p>}
+        {loading && <p className="spreadsheet-state">Загружаем заявки судей...</p>}
         {error && <p className="spreadsheet-state error" role="alert">{error}</p>}
         {!loading && !error && applications.length === 0 && (
-          <p className="spreadsheet-state">В таблице нет ответов судей для этого турнира.</p>
+          <p className="spreadsheet-state">Заявки судей не найдены.</p>
         )}
         {!loading && !error && groupedApplications.map(([title, rows]) => (
           <section className="judge-application-group" key={title}>
@@ -90,12 +90,11 @@ export default function JudgeApplications() {
                   },
                 )}
               >
-                <strong>{application.judge_id}</strong>
+                <strong>ID участника: {application.user_id}</strong>
                 <span>
-                  {[application.city, application.club].filter(Boolean).join(' · ') || 'Профиль не заполнен'}
-                  {' · доступность: '}{application.availability.length}
+                  ID заявки: {application.id} · доступность: {application.availability.length} слотов
                 </span>
-                <b className="judge-status new">Ответ получен</b>
+                <b className="judge-status new">{application.status || 'Заявка получена'}</b>
               </button>
             ))}
           </section>

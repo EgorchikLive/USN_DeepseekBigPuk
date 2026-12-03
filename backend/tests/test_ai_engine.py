@@ -1,7 +1,6 @@
 import json
 import os
 import unittest
-import uuid
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -18,9 +17,10 @@ from app.services.llm_assistant import (
     LLMSettings,
     generate_allocation_analysis,
 )
+from app.services.usn_api import USNAPIError
 
 
-SPREADSHEET_DATA = {
+TOURNAMENT_DATA = {
     "tournaments": [{
         "id": "tournament-01",
         "title": "Кубок Вызова: экспресс",
@@ -51,26 +51,16 @@ SPREADSHEET_DATA = {
             },
         ],
     }],
-    "ratings_summary": [{
-        "sheet": "Оценки ОС",
-        "rated_judge_count": 2,
-        "criteria": [{
-            "name": "Критерий",
-            "response_count": 2,
-            "average": 2.5,
-            "scores": {"1": 0, "2": 1, "3": 1},
-        }],
-    }],
 }
 
 
 class LLMIntegrationTests(unittest.IsolatedAsyncioTestCase):
-    def test_allocate_endpoint_uses_schedule_from_spreadsheet(self):
+    def test_allocate_endpoint_uses_schedule_from_usn_api(self):
         analysis_mock = AsyncMock(return_value="Данные расписания проанализированы.")
         with (
             patch(
-                "app.api.endpoints.ai_engine.get_spreadsheet_data",
-                new=AsyncMock(return_value=SPREADSHEET_DATA),
+                "app.api.endpoints.ai_engine.get_tournament",
+                new=AsyncMock(return_value=TOURNAMENT_DATA["tournaments"][0]),
             ),
             patch(
                 "app.api.endpoints.ai_engine.generate_allocation_analysis",
@@ -99,15 +89,17 @@ class LLMIntegrationTests(unittest.IsolatedAsyncioTestCase):
             analysis_mock.await_args.kwargs["selected_slot"]["time"],
             "06:55–07:30",
         )
-        self.assertEqual(
-            analysis_mock.await_args.kwargs["ratings_summary"],
-            SPREADSHEET_DATA["ratings_summary"],
+        self.assertNotIn(
+            "slot_id",
+            analysis_mock.await_args.kwargs["selected_slot"],
         )
 
     def test_allocate_endpoint_rejects_unknown_tournament(self):
         with patch(
-            "app.api.endpoints.ai_engine.get_spreadsheet_data",
-            new=AsyncMock(return_value=SPREADSHEET_DATA),
+            "app.api.endpoints.ai_engine.get_tournament",
+            new=AsyncMock(
+                side_effect=USNAPIError("Not found", status_code=404)
+            ),
         ):
             response = TestClient(app).post(
                 "/api/v1/allocate",
@@ -118,8 +110,8 @@ class LLMIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
     def test_propose_allocation_does_not_require_llm(self):
         with patch(
-            "app.api.endpoints.ai_engine.get_spreadsheet_data",
-            new=AsyncMock(return_value=SPREADSHEET_DATA),
+            "app.api.endpoints.ai_engine.get_tournament",
+            new=AsyncMock(return_value=TOURNAMENT_DATA["tournaments"][0]),
         ):
             response = TestClient(app).post(
                 "/api/v1/allocation/propose",
@@ -152,8 +144,8 @@ class LLMIntegrationTests(unittest.IsolatedAsyncioTestCase):
         app.dependency_overrides[get_db] = override_get_db
         try:
             with patch(
-                "app.api.endpoints.ai_engine.get_spreadsheet_data",
-                new=AsyncMock(return_value=SPREADSHEET_DATA),
+                "app.api.endpoints.ai_engine.get_tournament",
+                new=AsyncMock(return_value=TOURNAMENT_DATA["tournaments"][0]),
             ):
                 client = TestClient(app)
                 response = client.put(
@@ -183,8 +175,8 @@ class LLMIntegrationTests(unittest.IsolatedAsyncioTestCase):
     def test_allocate_endpoint_reports_missing_llm_config(self):
         with (
             patch(
-                "app.api.endpoints.ai_engine.get_spreadsheet_data",
-                new=AsyncMock(return_value=SPREADSHEET_DATA),
+                "app.api.endpoints.ai_engine.get_tournament",
+                new=AsyncMock(return_value=TOURNAMENT_DATA["tournaments"][0]),
             ),
             patch(
                 "app.api.endpoints.ai_engine.generate_allocation_analysis",
@@ -201,10 +193,25 @@ class LLMIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json()["detail"], "LLM не настроен")
 
-    def test_spreadsheet_endpoints_serve_table_records(self):
-        with patch(
-            "app.api.endpoints.spreadsheet.get_spreadsheet_data",
-            new=AsyncMock(return_value=SPREADSHEET_DATA),
+    def test_tournament_endpoints_serve_usn_api_records(self):
+        tournament = TOURNAMENT_DATA["tournaments"][0]
+        with (
+            patch(
+                "app.api.endpoints.spreadsheet.load_tournaments",
+                new=AsyncMock(return_value=[{
+                    **tournament,
+                    "schedule_slot_count": 2,
+                    "judge_application_count": 1,
+                }]),
+            ),
+            patch(
+                "app.api.endpoints.spreadsheet.load_tournament",
+                new=AsyncMock(return_value=tournament),
+            ),
+            patch(
+                "app.api.endpoints.spreadsheet.load_applications",
+                new=AsyncMock(return_value=tournament["applications"]),
+            ),
         ):
             client = TestClient(app)
             tournaments = client.get("/api/v1/spreadsheet/tournaments")
@@ -231,83 +238,184 @@ class LLMIntegrationTests(unittest.IsolatedAsyncioTestCase):
             "JUDGE_001",
         )
         self.assertEqual(
-            application_detail.json()["tournament_title"],
-            "Кубок Вызова: экспресс",
+            application_detail.json()["id"],
+            "tournament-01-2-JUDGE_001",
         )
         self.assertEqual(
-            all_applications.json()["applications"][0]["tournament_id"],
-            "tournament-01",
+            all_applications.json()["applications"][0]["judge_id"],
+            "JUDGE_001",
         )
 
-    def test_registration_validates_tournament_against_spreadsheet(self):
-        test_engine = create_engine(
-            "sqlite://",
-            connect_args={"check_same_thread": False},
-            poolclass=StaticPool,
-        )
-        Base.metadata.create_all(test_engine)
-        test_session = sessionmaker(
-            bind=test_engine,
-            autoflush=False,
-            expire_on_commit=False,
-        )
-
-        def override_get_db():
-            session = test_session()
-            try:
-                yield session
-            finally:
-                session.close()
-
-        app.dependency_overrides[get_db] = override_get_db
-        email = f"{uuid.uuid4()}@example.com"
+    def test_registration_creates_external_profile_and_application(self):
+        email = "test-participant@example.com"
+        participant = {
+            "id": 44,
+            "email": email,
+            "first_name": "Test",
+            "last_name": "Participant",
+            "phone": "+79990000000",
+            "city": "Москва",
+            "club": "USN",
+        }
         with (
             patch(
-                "app.api.endpoints.registrations.get_spreadsheet_data",
-                new=AsyncMock(return_value=SPREADSHEET_DATA),
+                "app.api.endpoints.registrations.get_tournament",
+                new=AsyncMock(return_value=TOURNAMENT_DATA["tournaments"][0]),
             ),
             patch(
-                "app.api.endpoints.registrations.sync_with_django",
-                new=AsyncMock(),
+                "app.api.endpoints.registrations.get_participant_by_email",
+                new=AsyncMock(return_value=None),
+            ) as participant_lookup,
+            patch(
+                "app.api.endpoints.registrations.list_external_applications",
+                new=AsyncMock(return_value=[]),
             ),
+            patch(
+                "app.api.endpoints.registrations.create_participant",
+                new=AsyncMock(return_value=participant),
+            ) as participant_create,
+            patch(
+                "app.api.endpoints.registrations.submit_application",
+                new=AsyncMock(return_value={
+                    "id": 88,
+                    "user_id": 44,
+                    "status": "pending",
+                    "created_at": "2026-12-03T19:00:00Z",
+                }),
+            ) as application_submit,
         ):
-            try:
-                client = TestClient(app)
-                response = client.post(
-                    "/api/v1/registration/",
-                    json={
-                        "competition_id": "tournament-01",
-                        "email": email.upper(),
-                        "full_name": "Test Participant",
-                        "current_role": "Player",
-                    },
-                )
-                repeated = client.post(
-                    "/api/v1/registration/",
-                    json={
-                        "competition_id": "tournament-01",
-                        "email": email,
-                        "full_name": "Updated Participant",
-                        "current_role": "Player",
-                    },
-                )
-                email_check = client.post(
-                    "/api/v1/registration/check-email",
-                    json={
-                        "competition_id": "tournament-01",
-                        "email": email.upper(),
-                    },
-                )
-            finally:
-                app.dependency_overrides.pop(get_db, None)
-                test_engine.dispose()
+            response = TestClient(app).post(
+                "/api/v1/registration/",
+                json={
+                    "competition_id": "101",
+                    "email": email.upper(),
+                    "full_name": "Participant Test",
+                    "phone": "+79990000000",
+                    "city": "Москва",
+                    "club": "USN",
+                    "current_role": "Player",
+                },
+            )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["competition_id"], "tournament-01")
-        self.assertEqual(repeated.status_code, 200)
-        self.assertEqual(repeated.json()["id"], response.json()["id"])
-        self.assertEqual(repeated.json()["full_name"], "Updated Participant")
-        self.assertTrue(email_check.json()["exists"])
+        self.assertEqual(response.json()["competition_id"], "101")
+        self.assertEqual(response.json()["id"], "88")
+        self.assertEqual(response.json()["user_id"], 44)
+        participant_lookup.assert_awaited_once()
+        participant_create.assert_awaited_once()
+        self.assertEqual(
+            participant_create.await_args.args[0]["first_name"],
+            "Test",
+        )
+        self.assertEqual(
+            application_submit.await_args.args[0],
+            {
+                "user_id": 44,
+                "competition_id": 101,
+                "role": "player",
+            },
+        )
+
+    def test_voter_registration_sends_selected_external_time_slot_ids(self):
+        participant = {
+            "id": 44,
+            "email": "voter@example.com",
+            "first_name": "Test",
+            "last_name": "Voter",
+            "phone": "+79990000000",
+            "city": "Москва",
+            "club": "USN",
+        }
+        tournament = {
+            **TOURNAMENT_DATA["tournaments"][0],
+            "schedule": [{
+                "id": "201",
+                "time_slot_id": 201,
+                "time": "06:20–06:55",
+                "date": "13.06.2026",
+                "match_count": 1,
+            }],
+        }
+        with (
+            patch(
+                "app.api.endpoints.registrations.get_tournament",
+                new=AsyncMock(return_value=tournament),
+            ),
+            patch(
+                "app.api.endpoints.registrations.get_participant_by_email",
+                new=AsyncMock(return_value=participant),
+            ),
+            patch(
+                "app.api.endpoints.registrations.list_external_applications",
+                new=AsyncMock(return_value=[]),
+            ),
+            patch(
+                "app.api.endpoints.registrations.update_participant",
+                new=AsyncMock(return_value=participant),
+            ),
+            patch(
+                "app.api.endpoints.registrations.submit_application",
+                new=AsyncMock(return_value={
+                    "id": 89,
+                    "user_id": 44,
+                    "status": "pending",
+                }),
+            ) as application_submit,
+        ):
+            response = TestClient(app).post(
+                "/api/v1/registration/",
+                json={
+                    "competition_id": "101",
+                    "email": "voter@example.com",
+                    "full_name": "Voter Test",
+                    "phone": "+79990000000",
+                    "city": "Москва",
+                    "club": "USN",
+                    "current_role": "Judge",
+                    "time_slot_ids": [201],
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            application_submit.await_args.args[0],
+            {
+                "user_id": 44,
+                "competition_id": 101,
+                "role": "voter",
+                "time_slot_ids": [201],
+            },
+        )
+
+    def test_email_check_looks_up_profile_by_email(self):
+        participant = {
+            "id": 44,
+            "email": "voter@example.com",
+            "first_name": "Test",
+            "last_name": "Voter",
+            "phone": "+79990000000",
+            "city": "Москва",
+            "club": "USN",
+        }
+        with patch(
+            "app.api.endpoints.registrations.get_participant_by_email",
+            new=AsyncMock(return_value=participant),
+        ) as profile_lookup:
+            response = TestClient(app).post(
+                "/api/v1/registration/check-email",
+                json={
+                    "competition_id": "101",
+                    "email": "voter@example.com",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["exists"])
+        self.assertEqual(
+            response.json()["registration"]["id"],
+            44,
+        )
+        profile_lookup.assert_awaited_once_with("voter@example.com")
 
     def test_llm_settings_accepts_provider_key_alias(self):
         with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "test-key"}):
@@ -327,7 +435,6 @@ class LLMIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 matrix=[],
                 summary={},
                 action="analyze",
-                ratings_summary=[],
                 settings=LLMSettings(
                     _env_file=None,
                     LLM_PROVIDER="yandex",
@@ -352,7 +459,6 @@ class LLMIntegrationTests(unittest.IsolatedAsyncioTestCase):
             matrix=[],
             summary={},
             action="analyze",
-            ratings_summary=[],
             settings=LLMSettings(
                 _env_file=None,
                 LLM_PROVIDER="yandex",
@@ -374,7 +480,7 @@ class LLMIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(captured_request["body"]["max_completion_tokens"], 700)
         self.assertEqual(result, "Расписание сбалансировано.")
 
-    async def test_llm_receives_only_aggregated_spreadsheet_data(self):
+    async def test_llm_receives_schedule_aggregates_without_identifiers(self):
         request_payload = {}
 
         async def handler(request):
@@ -394,11 +500,6 @@ class LLMIntegrationTests(unittest.IsolatedAsyncioTestCase):
             }],
             summary={"slot_count": 1, "slots_without_assignments": 0},
             action="analyze",
-            ratings_summary=[{
-                "sheet": "Оценки ОС",
-                "rated_judge_count": 2,
-                "criteria": [{"name": "Критерий", "average": 2.5}],
-            }],
             settings=LLMSettings(
                 _env_file=None,
                 LLM_PROVIDER="openai-compatible",
@@ -410,7 +511,8 @@ class LLMIntegrationTests(unittest.IsolatedAsyncioTestCase):
         )
 
         user_content = request_payload["messages"][1]["content"]
-        self.assertIn("rating_summary_from_spreadsheet", user_content)
+        self.assertNotIn("rating_summary", user_content)
+        self.assertNotIn("slot-1", user_content)
         self.assertNotIn("JUDGE_", user_content)
         self.assertNotIn("@", user_content)
         self.assertNotIn("PERSON NAME", user_content)
@@ -424,7 +526,6 @@ class LLMIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 matrix=[],
                 summary={},
                 action="recalculate",
-                ratings_summary=[],
                 settings=LLMSettings(
                     _env_file=None,
                     LLM_PROVIDER="openai-compatible",

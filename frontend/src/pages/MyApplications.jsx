@@ -10,14 +10,15 @@ export default function MyApplications() {
         <section className="applications-empty">
           <h1>Личные заявки</h1>
           <p>
-            Google Sheets содержит расписания и ответы судей, но не хранит
-            историю заявок текущего пользователя.
+            Для просмотра заявки откройте нужный турнир и введите email,
+            указанный при регистрации. Личный кабинет с историей заявок пока
+            не подключён.
           </p>
           <button
             className="primary-button"
             onClick={() => navigate('/tournaments')}
           >
-            К турнирам из таблицы
+            К турнирам
           </button>
         </section>
       </div>
