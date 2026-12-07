@@ -43,22 +43,19 @@ are configured.
 
 The current Swagger does not provide `GET /users/{user_id}/` or include user
 profiles in application-list responses. Organizer pages therefore show
-application and participant IDs, status, and submitted availability rather
-than names or contact details. The deterministic allocation proposal uses
-submitted availability, prevents overlapping assignments, and balances
-workload relative to each participant's available slots. Participant IDs stay
-in the organizer response but are omitted from the LLM request; the LLM
-receives only aggregate slot and workload statistics to explain the proposal.
-In spreadsheet mode, judge IDs not already applying to or assigned in the
-tournament can be suggested for invitations when the proposal has a shortage.
-They are ordered by the descending average of available 1–3 rating criteria;
-availability, employment status, conflicts of interest, names, and Telegram
-contacts are not available and must be checked by the organizer. Individual
-IDs and scores are not sent to the LLM. The allocation proposal itself does not
-use participant profiles, experience, or ratings. It retains the project's
-seat-count defaults: five voters plus one reserve for quick competitions, and
-nine plus one reserve for other formats. Organizer changes are saved as local
-drafts and are not sent to the external judge-assignment endpoint.
+application and participant IDs, status, and submitted availability unless
+the configured source provides profile fields. The deterministic allocation
+uses submitted availability, prevents overlapping assignments, respects known
+club conflicts, and prioritizes ratings for the required collegium when
+spreadsheet ratings are configured. Spreadsheet-mode invitation candidates
+without an application are ordered by available rating criteria; their
+availability and conflict status may be unknown and must be verified by the
+organizer. Optional names and Telegram handles are used only to prepare the
+organizer's invitation message. IDs, ratings, names, clubs, and contacts are
+not sent to the LLM. Organizer decisions and invitation statuses are stored
+as local PostgreSQL drafts and are not sent to the external
+judge-assignment endpoint. Staffing defaults are five judges plus one reserve
+for express competitions, and nine judges plus one reserve for other formats.
 
 ## Run with Docker Compose
 
@@ -70,10 +67,14 @@ USN_DATA_SOURCE=usn_api
 USN_API_BASE_URL=https://devcompetition.usnexpert.com/api
 USN_API_USERNAME=<service-account-username>
 USN_API_PASSWORD=<service-account-password>
-USN_SPREADSHEET_ID=1Un-L9XztvhbszdjqNG3Ej4NAcmiBD2ph1ZTtH5n4sEI
+USN_SPREADSHEET_ID=
 YANDEX_API_KEY=
 YANDEX_FOLDER_ID=
 ```
+
+For spreadsheet fallback, set `USN_SPREADSHEET_ID` (and optionally
+`USN_EXTRA_SPREADSHEET_IDS`) only in the private root `.env`. Do not add the
+customer workbook ID or workbook contents to this repository.
 
 Then start the stack:
 
@@ -91,6 +92,23 @@ explanations; deterministic proposals do not require LLM credentials.
 PostgreSQL stores organizer drafts and, in spreadsheet fallback mode, local
 registration profiles and availability. In `usn_api` mode, registration
 profiles and applications are stored by the external USN API.
+
+## AI tools and allocation
+
+The judge allocation itself is deterministic backend logic: it uses the
+available application data, slot requirements, collegium ratings, and known
+club conflicts. Yandex AI Studio (YandexGPT) is optional and is used only to
+write a short explanation of the already-calculated result for organizers.
+The LLM does not assign judges, select invitees, send invitations, or modify
+tournament data. Its request contains aggregate slot counts and reasons only;
+judge IDs, names, ratings, clubs, and contact details are excluded.
+Invitation statuses (proposed, sent, accepted, declined) are stored in
+PostgreSQL. Organizers copy and send invitation text themselves; the service
+never sends messages automatically.
+
+GitHub Copilot was used as an AI coding assistant during implementation. Code
+changes are validated with the project's backend tests and frontend lint/build
+commands.
 
 ### Deploy to a Yandex Cloud VM
 

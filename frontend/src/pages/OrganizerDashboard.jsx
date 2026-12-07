@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { AlertTriangle, CalendarDays, RefreshCw } from 'lucide-react';
 import { Button } from '../components/UI';
@@ -9,11 +9,60 @@ import {
   getSpreadsheetError,
 } from '../api/spreadsheet';
 
-const RATING_LABELS = {
-  hiring: 'Нанимающийся',
-  negotiating: 'Отправляющий на переговоры',
-  trusting: 'Доверяющий собственность',
+const SLOT_STATUS_LABELS = {
+  green: 'Комплект полный',
+  yellow: 'Есть кандидаты для проверки',
+  red: 'Кандидатов недостаточно',
+  proposed: 'Предложение укомплектовано',
+  needs_review: 'Нужна проверка',
 };
+const SLOT_STATUS_SHORT_LABELS = {
+  green: 'Полный',
+  yellow: 'Проверить',
+  red: 'Дефицит',
+};
+const COLLEGIUM_LABELS = {
+  hiring: 'Нанимающиеся на работу',
+  negotiating: 'Отправляющие на переговоры',
+  trusting: 'Доверяющие собственность',
+  general: 'Коллегия экспресса',
+  reserve: 'Резерв',
+};
+const INVITATION_STATUS_LABELS = {
+  proposed: 'Предложено',
+  sent: 'Отправлено',
+  accepted: 'Согласился',
+  declined: 'Отказался',
+};
+const INVITATION_ACTIONS = [
+  ['proposed', 'Предложить'],
+  ['sent', 'Отметить: отправлено'],
+  ['accepted', 'Согласился'],
+  ['declined', 'Отказался'],
+];
+
+function invitationMessage(candidate, tournament, slot, collegium) {
+  const name = candidate.name || '{имя}';
+  const date = slot.date || tournament.dates?.join(', ') || '{дата}';
+  return `Здравствуйте, ${name}! Приглашаем вас судить турнир ${tournament.title} ${date}, слот ${slot.time}, коллегия ${COLLEGIUM_LABELS[collegium] || collegium}. Подтвердите, пожалуйста, участие.`;
+}
+
+function telegramUrl(value) {
+  const text = String(value || '').trim();
+  if (!text) return '';
+  try {
+    const url = new URL(text);
+    if (url.protocol === 'https:' && url.hostname === 't.me') {
+      return url.toString();
+    }
+  } catch {
+    const handle = text.replace(/^@/, '');
+    if (/^[a-zA-Z0-9_]{5,32}$/.test(handle)) {
+      return `https://t.me/${handle}`;
+    }
+  }
+  return '';
+}
 
 function getPhaseGroup(slot) {
   const phase = slot.phase || '';
@@ -34,6 +83,71 @@ function formatMatchCount(count) {
   return `${count} ${word}`;
 }
 
+function normalizeRoleAssignments(assignments) {
+  if (Array.isArray(assignments)) {
+    return { unassigned: assignments.map(String) };
+  }
+  if (!assignments || typeof assignments !== 'object') return {};
+  return Object.fromEntries(
+    Object.entries(assignments)
+      .filter(([, judgeIds]) => Array.isArray(judgeIds))
+      .map(([role, judgeIds]) => [role, judgeIds.map(String)]),
+  );
+}
+
+function normalizeAssignmentMap(assignments) {
+  if (!assignments || typeof assignments !== 'object') return {};
+  return Object.fromEntries(
+    Object.entries(assignments)
+      .map(([slotId, roles]) => [slotId, normalizeRoleAssignments(roles)]),
+  );
+}
+
+function flattenRoleAssignments(assignments) {
+  return Object.values(normalizeRoleAssignments(assignments)).flat();
+}
+
+function allocationRoleAssignments(proposal) {
+  const roles = Object.fromEntries(
+    Object.entries(proposal?.panels || {}).map(([role, panel]) => [
+      role,
+      (panel.judge_ids || []).map(String),
+    ]),
+  );
+  roles.reserve = proposal?.reserve?.judge_id
+    ? [String(proposal.reserve.judge_id)]
+    : [];
+  return roles;
+}
+
+function statusForAssignments(proposal, roleAssignments) {
+  if (!proposal) return null;
+  const assignedIds = new Set(flattenRoleAssignments(roleAssignments));
+  const proposedRoles = allocationRoleAssignments(proposal);
+  const candidates = new Set();
+  let missing = 0;
+  const countRole = (role, required) => {
+    const roleIds = roleAssignments[role] || [];
+    const openSeats = Math.max(required - roleIds.length, 0);
+    missing += openSeats;
+    if (!openSeats) return;
+    (proposal.candidates?.[role] || []).forEach(candidate => {
+      if (!assignedIds.has(String(candidate.judge_id))) {
+        candidates.add(String(candidate.judge_id));
+      }
+    });
+    (proposedRoles[role] || []).forEach(judgeId => {
+      if (!assignedIds.has(judgeId)) candidates.add(judgeId);
+    });
+  };
+  Object.entries(proposal.panels || {}).forEach(([role, panel]) => {
+    countRole(role, panel.required);
+  });
+  countRole('reserve', proposal.reserve?.required || 1);
+  if (!missing) return 'green';
+  return candidates.size >= missing ? 'yellow' : 'red';
+}
+
 export default function OrganizerDashboard() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -46,12 +160,15 @@ export default function OrganizerDashboard() {
   const loadingTournament = sourceState.tournamentId !== competitionId;
   const tournament = loadingTournament ? null : sourceState.tournament;
   const tournamentError = loadingTournament ? '' : sourceState.error;
+  const isPast = Boolean(tournament?.is_past);
   const [scenarios, setScenarios] = useState({});
   const initialScenario = useMemo(() => ({
     selectedSlotId: location.state?.selectedSlotId || location.state?.selectedSlot?.id || '',
     aiResult: location.state?.aiResult || null,
     allocation: location.state?.allocation || null,
-    assignmentOverrides: location.state?.assignmentOverrides || {},
+    assignmentOverrides: normalizeAssignmentMap(
+      location.state?.assignmentOverrides,
+    ),
   }), [location.state]);
   const scenario = scenarios[competitionId] || initialScenario;
   const { selectedSlotId, aiResult, allocation, assignmentOverrides } = scenario;
@@ -63,11 +180,10 @@ export default function OrganizerDashboard() {
   const aiError = analysisErrorState.tournamentId === competitionId
     ? analysisErrorState.error
     : '';
-  const invitationRecommendations = aiResult?.invitation_recommendations
-    || allocation?.invitation_recommendations;
-  const invitationMessage = invitationRecommendations?.needed_count
-    ? `Здравствуйте! Приглашаем вас рассмотреть участие судьёй на турнире «${tournament?.title || 'турнир'}»${tournament?.dates?.length ? ` (${tournament.dates.join(', ')})` : ''}. Пожалуйста, подтвердите доступность и сообщите о возможном конфликте интересов.`
-    : '';
+  const invitationRecommendations = isPast
+    ? null
+    : aiResult?.invitation_recommendations
+      || allocation?.invitation_recommendations;
   const [applicationState, setApplicationState] = useState({
     tournamentId: null,
     applications: [],
@@ -81,9 +197,24 @@ export default function OrganizerDashboard() {
     : '';
   const applicationsLoading = applicationState.tournamentId !== competitionId;
   const [showAllCandidates, setShowAllCandidates] = useState(false);
+  const [showManualBaseline, setShowManualBaseline] = useState(false);
+  const [manualCollegium, setManualCollegium] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [isUpdatingInvitation, setIsUpdatingInvitation] = useState(false);
+  const [invitationState, setInvitationState] = useState({
+    tournamentId: null,
+    invitations: [],
+    error: '',
+  });
+  const invitations = invitationState.tournamentId === competitionId
+    ? invitationState.invitations
+    : [];
+  const invitationsError = invitationState.tournamentId === competitionId
+    ? invitationState.error
+    : '';
+  const [allocationStatusFilter, setAllocationStatusFilter] = useState('all');
 
-  const updateScenario = updates => {
+  const updateScenario = useCallback(updates => {
     setScenarios(current => {
       const currentScenario = current[competitionId] || initialScenario;
       const nextUpdates = typeof updates === 'function'
@@ -94,11 +225,11 @@ export default function OrganizerDashboard() {
         [competitionId]: { ...currentScenario, ...nextUpdates },
       };
     });
-  };
+  }, [competitionId, initialScenario]);
 
   useEffect(() => {
     let active = true;
-    fetchTournament(competitionId)
+    const tournamentPromise = fetchTournament(competitionId)
       .then(data => {
         if (active) {
           setSourceState({
@@ -107,6 +238,7 @@ export default function OrganizerDashboard() {
             error: '',
           });
         }
+        return data;
       })
       .catch(error => {
         if (active) {
@@ -116,6 +248,7 @@ export default function OrganizerDashboard() {
             error: getSpreadsheetError(error),
           });
         }
+        return null;
       });
     fetchJudgeApplications(competitionId)
       .then(items => {
@@ -145,7 +278,9 @@ export default function OrganizerDashboard() {
             ...current,
             [competitionId]: {
               ...(current[competitionId] || initialScenario),
-              assignmentOverrides: data.decision.assignments || {},
+              assignmentOverrides: normalizeAssignmentMap(
+                data.decision.assignments,
+              ),
               allocation: data.decision.allocation || null,
             },
           }));
@@ -160,26 +295,78 @@ export default function OrganizerDashboard() {
         }
       });
 
+    apiClient.get(
+      `/allocation/${encodeURIComponent(competitionId)}/invitations`,
+    )
+      .then(async ({ data }) => {
+        if (!active) return;
+        const savedInvitations = data.invitations || [];
+        setInvitationState({
+          tournamentId: competitionId,
+          invitations: savedInvitations,
+          error: '',
+        });
+        const loadedTournament = savedInvitations.length
+          ? await tournamentPromise
+          : null;
+        if (active && loadedTournament && !loadedTournament.is_past) {
+          try {
+            const { data: proposal } = await apiClient.post(
+              '/allocation/propose',
+              { tournament_id: competitionId },
+            );
+            if (active) updateScenario({ allocation: proposal });
+          } catch (error) {
+            if (active) {
+              setAnalysisErrorState({
+                tournamentId: competitionId,
+                error: getSpreadsheetError(error),
+              });
+            }
+          }
+        }
+      })
+      .catch(error => {
+        if (active) {
+          setInvitationState({
+            tournamentId: competitionId,
+            invitations: [],
+            error: getSpreadsheetError(error),
+          });
+        }
+      });
+
     return () => { active = false; };
-  }, [competitionId, initialScenario]);
+  }, [competitionId, initialScenario, updateScenario]);
 
   const schedule = (tournament?.schedule || []).map(slot => {
-    const proposal = allocation?.slots.find(item => item.slot_id === slot.id);
-    const proposedJudgeIds = proposal
-      ? [
-          ...Object.values(proposal.panels).flatMap(panel => panel.judge_ids),
-          ...(proposal.reserve.judge_id ? [proposal.reserve.judge_id] : []),
-        ]
-      : slot.judge_ids || [];
-    const judgeIds = assignmentOverrides[slot.id] || proposedJudgeIds;
+    const proposal = isPast
+      ? null
+      : allocation?.slots.find(item => item.slot_id === slot.id);
+    const manualBaselineJudgeIds = (
+      proposal?.manual_baseline?.judge_ids || slot.judge_ids || []
+    ).map(String);
+    const roleAssignments = isPast || showManualBaseline
+      ? { unassigned: manualBaselineJudgeIds }
+      : assignmentOverrides[slot.id]
+        ? normalizeRoleAssignments(assignmentOverrides[slot.id])
+        : proposal
+          ? allocationRoleAssignments(proposal)
+          : { unassigned: manualBaselineJudgeIds };
+    const judgeIds = flattenRoleAssignments(roleAssignments);
     return {
       ...slot,
+      assignment_by_role: roleAssignments,
+      manual_baseline_judge_ids: manualBaselineJudgeIds,
       judge_ids: judgeIds,
       assigned_judge_count: judgeIds.length,
+      allocation_status: showManualBaseline
+        ? null
+        : statusForAssignments(proposal, roleAssignments),
     };
   });
-  const firstProblemSlotId = allocation?.slots.find(
-    slot => slot.status === 'needs_review',
+  const firstProblemSlotId = isPast ? null : allocation?.slots.find(
+    slot => slot.status === 'yellow' || slot.status === 'red',
   )?.slot_id;
   const activeSlotId = schedule.some(slot => slot.id === selectedSlotId)
     ? selectedSlotId
@@ -188,6 +375,12 @@ export default function OrganizerDashboard() {
     || schedule[0]?.id
     || '';
   const selectedSlot = schedule.find(slot => slot.id === activeSlotId) || null;
+  const manualRoles = /экспресс/i.test(tournament?.format || '')
+    ? ['general', 'reserve']
+    : ['hiring', 'negotiating', 'trusting', 'reserve'];
+  const selectedManualRole = manualRoles.includes(manualCollegium)
+    ? manualCollegium
+    : manualRoles[0];
   const unassignedSlotCount = schedule.filter(
     slot => slot.assigned_judge_count === 0 && slot.match_count > 0,
   ).length;
@@ -199,45 +392,86 @@ export default function OrganizerDashboard() {
     ),
   );
   const groups = new Map();
-  for (const slot of schedule) {
+  const filteredSchedule = schedule.filter(slot => (
+    allocationStatusFilter === 'all'
+    || (
+      allocationStatusFilter === 'problematic'
+      && (slot.allocation_status === 'yellow' || slot.allocation_status === 'red')
+    )
+    || slot.allocation_status === allocationStatusFilter
+  ));
+  for (const slot of filteredSchedule) {
     const group = getPhaseGroup(slot);
     if (!groups.has(group)) groups.set(group, []);
     groups.get(group).push(slot);
   }
   const phaseGroups = [...groups.entries()];
+  const allocationStatusCounts = schedule.reduce(
+    (counts, slot) => {
+      if (slot.allocation_status in counts) {
+        counts[slot.allocation_status] += 1;
+      }
+      return counts;
+    },
+    { green: 0, yellow: 0, red: 0 },
+  );
 
-  const assignJudge = judgeId => {
-    if (!selectedSlot) return;
+  const assignJudge = (judgeId, collegium) => {
+    if (!selectedSlot || showManualBaseline) return;
     updateScenario(currentScenario => {
-      const currentJudgeIds = currentScenario.assignmentOverrides[selectedSlot.id]
-        || selectedSlot.judge_ids;
-      if (currentJudgeIds.includes(judgeId)) return {};
+      const currentRoles = normalizeRoleAssignments(
+        currentScenario.assignmentOverrides[selectedSlot.id]
+          || selectedSlot.assignment_by_role,
+      );
+      if (Object.values(currentRoles).some(ids => ids.includes(String(judgeId)))) {
+        return {};
+      }
+      const required = allocation?.requirements?.[collegium]
+        ?? (collegium === 'reserve' ? 1 : /экспресс/i.test(tournament?.format || '') ? 5 : 3);
+      if ((currentRoles[collegium] || []).length >= required) {
+        return {
+          notice: `Место в коллегии «${COLLEGIUM_LABELS[collegium]}» уже занято. Сначала уберите судью из этой коллегии.`,
+        };
+      }
       return {
         assignmentOverrides: {
           ...currentScenario.assignmentOverrides,
-          [selectedSlot.id]: [...currentJudgeIds, judgeId],
+          [selectedSlot.id]: {
+            ...currentRoles,
+            [collegium]: [
+              ...(currentRoles[collegium] || []),
+              String(judgeId),
+            ],
+          },
         },
+        notice: 'Изменение добавлено в локальный сценарий.',
       };
     });
-    updateScenario({ notice: 'Изменение добавлено в локальный сценарий.' });
   };
 
-  const removeJudge = judgeId => {
-    if (!selectedSlot) return;
+  const removeJudge = (judgeId, collegium) => {
+    if (!selectedSlot || showManualBaseline) return;
     updateScenario(currentScenario => {
-      const currentJudgeIds = currentScenario.assignmentOverrides[selectedSlot.id]
-        || selectedSlot.judge_ids;
+      const currentRoles = normalizeRoleAssignments(
+        currentScenario.assignmentOverrides[selectedSlot.id]
+          || selectedSlot.assignment_by_role,
+      );
       return {
         assignmentOverrides: {
           ...currentScenario.assignmentOverrides,
-          [selectedSlot.id]: currentJudgeIds.filter(id => id !== judgeId),
+          [selectedSlot.id]: {
+            ...currentRoles,
+            [collegium]: (currentRoles[collegium] || [])
+              .filter(id => id !== String(judgeId)),
+          },
         },
+        notice: 'Изменение добавлено в локальный сценарий.',
       };
     });
-    updateScenario({ notice: 'Изменение добавлено в локальный сценарий.' });
   };
 
   const handleAllocate = async (action = 'analyze') => {
+    if (isPast) return;
     setLoadingAnalysis(true);
     setAnalysisErrorState({ tournamentId: competitionId, error: '' });
     updateScenario({ aiResult: null, allocation: null });
@@ -249,6 +483,7 @@ export default function OrganizerDashboard() {
       };
       const { data: proposal } = await apiClient.post('/allocation/propose', request);
       updateScenario({ allocation: proposal });
+      setShowManualBaseline(false);
       const { data } = await apiClient.post('/allocate', request);
       updateScenario({ aiResult: data });
     } catch (error) {
@@ -261,7 +496,128 @@ export default function OrganizerDashboard() {
     }
   };
 
+  const handleInvitationStatus = async (
+    slotId,
+    candidate,
+    collegium,
+    status,
+  ) => {
+    const currentOverride = assignmentOverrides[slotId];
+    if (status === 'accepted' && currentOverride) {
+      const currentRoles = normalizeRoleAssignments(currentOverride);
+      const assignedRole = Object.entries(currentRoles).find(([, judgeIds]) => (
+        judgeIds.includes(String(candidate.judge_id))
+      ))?.[0];
+      const required = allocation?.requirements?.[collegium] ?? 1;
+      if (assignedRole && assignedRole !== collegium && assignedRole !== 'unassigned') {
+        setAnalysisErrorState({
+          tournamentId: competitionId,
+          error: 'Судья уже назначен в другую коллегию этого слота.',
+        });
+        return;
+      }
+      if (!assignedRole && (currentRoles[collegium] || []).length >= required) {
+        setAnalysisErrorState({
+          tournamentId: competitionId,
+          error: `В ручном составе коллегии «${COLLEGIUM_LABELS[collegium]}» нет свободного места. Уберите судью или измените состав перед подтверждением.`,
+        });
+        return;
+      }
+    }
+    setIsUpdatingInvitation(true);
+    setAnalysisErrorState({ tournamentId: competitionId, error: '' });
+    const previousInvitation = invitations.find(
+      invitation => invitation.slot_id === slotId
+        && invitation.judge_id === candidate.judge_id,
+    );
+    try {
+      const { data } = await apiClient.put(
+        `/allocation/${encodeURIComponent(competitionId)}/invitations`,
+        {
+          slot_id: slotId,
+          judge_id: candidate.judge_id,
+          collegium,
+          status,
+        },
+      );
+      setInvitationState(current => ({
+        tournamentId: competitionId,
+        error: '',
+        invitations: [
+          ...(current.tournamentId === competitionId
+            ? current.invitations
+            : []).filter(invitation => !(
+            invitation.slot_id === slotId
+            && invitation.judge_id === candidate.judge_id
+          )),
+          data.invitation,
+        ],
+      }));
+      const { data: proposal } = await apiClient.post('/allocation/propose', {
+        tournament_id: competitionId,
+      });
+      updateScenario(currentScenario => {
+        const overrides = currentScenario.assignmentOverrides;
+        const currentOverride = overrides[slotId];
+        if (!currentOverride) return {
+          allocation: proposal,
+          aiResult: null,
+        };
+        const nextSlotOverride = normalizeRoleAssignments(currentOverride);
+        if (status === 'accepted') {
+          Object.keys(nextSlotOverride).forEach(role => {
+            if (role !== collegium) {
+              nextSlotOverride[role] = nextSlotOverride[role].filter(
+                judgeId => judgeId !== String(candidate.judge_id),
+              );
+            }
+          });
+          nextSlotOverride[collegium] = [
+            ...new Set([
+              ...(nextSlotOverride[collegium] || []),
+              String(candidate.judge_id),
+            ]),
+          ];
+        } else if (previousInvitation?.status === 'accepted') {
+          nextSlotOverride[collegium] = (
+            nextSlotOverride[collegium] || []
+          ).filter(judgeId => judgeId !== String(candidate.judge_id));
+        }
+        return {
+          allocation: proposal,
+          aiResult: null,
+          assignmentOverrides: {
+            ...overrides,
+            [slotId]: nextSlotOverride,
+          },
+        };
+      });
+    } catch (error) {
+      setAnalysisErrorState({
+        tournamentId: competitionId,
+        error: getSpreadsheetError(error),
+      });
+    } finally {
+      setIsUpdatingInvitation(false);
+    }
+  };
+
+  const copyInvitation = async (candidate, slot, collegium) => {
+    try {
+      await navigator.clipboard.writeText(
+        invitationMessage(candidate, tournament, slot, collegium),
+      );
+      updateScenario({ notice: 'Текст приглашения скопирован.' });
+    } catch (error) {
+      setAnalysisErrorState({
+        tournamentId: competitionId,
+        error: `Не удалось скопировать приглашение: ${error.message}`,
+      });
+    }
+  };
+
   const handleSave = async () => {
+    if (isPast) return;
     setIsSaving(true);
     try {
       await apiClient.put(
@@ -343,11 +699,17 @@ export default function OrganizerDashboard() {
               Заявки судей · <b>{applications.length}</b>
             </span>
           </section>
+          {isPast && (
+            <p className="organizer-archive-note">
+              Турнир завершён. Доступен только просмотр расстановки из таблицы.
+            </p>
+          )}
 
           <section className="organizer-legend">
-            <span><i className="assigned" /> Есть назначения или предложение</span>
-            <span><i className="unassigned" /> Назначений нет</span>
             <span><i className="selected" /> Выбранный слот</span>
+            <span><i className="status-green" /> Комплект полный</span>
+            <span><i className="status-yellow" /> Есть кандидаты</span>
+            <span><i className="status-red" /> Кандидатов недостаточно</span>
           </section>
 
           <main className="organizer-dashboard-main">
@@ -361,6 +723,39 @@ export default function OrganizerDashboard() {
                 </div>
                 <span className="organizer-source-tag">{schedule.length} слотов</span>
               </div>
+
+              {allocation && !isPast && (
+                <div className="organizer-allocation-status">
+                  <label>
+                    Фильтр статуса
+                    <select
+                      value={allocationStatusFilter}
+                      onChange={event => setAllocationStatusFilter(event.target.value)}
+                    >
+                      <option value="all">Все слоты</option>
+                      <option value="problematic">Только проблемные</option>
+                      <option value="green">Комплект полный</option>
+                      <option value="yellow">Есть кандидаты</option>
+                      <option value="red">Кандидатов недостаточно</option>
+                    </select>
+                  </label>
+                  <div aria-label="Сводка статусов распределения">
+                    <span className="green">{allocationStatusCounts.green} полных</span>
+                    <span className="yellow">{allocationStatusCounts.yellow} требуют проверки</span>
+                    <span className="red">{allocationStatusCounts.red} без достаточных кандидатов</span>
+                  </div>
+                </div>
+              )}
+              {allocation && !isPast && (
+                <label className="organizer-baseline-toggle">
+                  <input
+                    type="checkbox"
+                    checked={showManualBaseline}
+                    onChange={event => setShowManualBaseline(event.target.checked)}
+                  />
+                  Сравнить с ручной расстановкой из таблицы
+                </label>
+              )}
 
               {tournament.problematic_slots && (
                 <details className="organizer-problem-note">
@@ -382,6 +777,7 @@ export default function OrganizerDashboard() {
                             className={[
                               'organizer-time-chip',
                               slot.assigned_judge_count > 0 ? 'assigned' : 'unassigned',
+                              slot.allocation_status || '',
                               activeSlotId === slot.id ? 'selected' : '',
                             ].filter(Boolean).join(' ')}
                             key={slot.id}
@@ -394,9 +790,18 @@ export default function OrganizerDashboard() {
                             }}
                           >
                             <strong>{slot.time || 'Время не указано'}</strong>
-                            <span>{slot.assigned_judge_count} назначено</span>
+                            <span>
+                              {slot.allocation_status
+                                ? SLOT_STATUS_SHORT_LABELS[slot.allocation_status]
+                                : `${slot.assigned_judge_count} назначено`}
+                            </span>
                           </button>
                         ))}
+                        {filteredSchedule.length === 0 && (
+                          <p className="organizer-empty-roster">
+                            Нет слотов с выбранным статусом.
+                          </p>
+                        )}
                       </div>
                     </section>
                   ))}
@@ -448,68 +853,122 @@ export default function OrganizerDashboard() {
               </div>
 
               <p className="organizer-local-note">
-                Черновик сохраняется в панели организатора. Внешние назначения турнира не изменяются.
+                {isPast
+                  ? 'Архивный турнир открыт только для просмотра.'
+                  : 'Черновик сохраняется в панели организатора. Внешние назначения турнира не изменяются.'}
               </p>
 
               {selectedSlot ? (
                 <>
                   <section className="organizer-roster-section">
                     <div className="organizer-roster-heading">
-                      <h3>Назначены в слот</h3>
+                      <h3>
+                        {showManualBaseline
+                          ? 'Ручная расстановка из таблицы'
+                          : 'Назначения по коллегиям'}
+                      </h3>
                       <span>{selectedSlot.judge_ids.length}</span>
                     </div>
-                    {selectedSlot.judge_ids.length ? (
-                      <div className="organizer-roster-grid">
-                        {selectedSlot.judge_ids.map(judgeId => {
-                          const application = applications.find(
-                            item => String(item.judge_id) === String(judgeId),
-                          );
-                          return (
-                            <article className="organizer-judge-card assigned" key={judgeId}>
-                              <button
-                                type="button"
-                                className="organizer-judge-profile"
-                                disabled={!application}
-                                onClick={() => application && navigate(
-                                  `/organizer/tournaments/${competitionId}/applications/${encodeURIComponent(application.id)}`,
-                                  {
-                                    state: {
-                                      application,
-                                      tournament,
-                                      returnTo: location.pathname,
-                                    },
-                                  },
-                                )}
-                              >
-                                <b>ID участника: {judgeId}</b>
-                                <small>
-                                  {application
-                                    ? `ID заявки: ${application.id}`
-                                    : 'Заявка не найдена'}
-                                </small>
-                              </button>
-                              <button
-                                type="button"
-                                className="organizer-remove-judge"
-                                aria-label={`Убрать судью ${judgeId}`}
-                                onClick={() => removeJudge(judgeId)}
-                              >
-                                Убрать
-                              </button>
-                            </article>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <p className="organizer-empty-roster">Для слота пока нет предложенных назначений.</p>
+                    {Object.entries(selectedSlot.assignment_by_role).map(
+                      ([collegium, judgeIds]) => (
+                        <div className="organizer-roster-collegium" key={collegium}>
+                          <div className="organizer-roster-heading">
+                            <h4>{COLLEGIUM_LABELS[collegium] || 'Без указанной коллегии'}</h4>
+                            <span>{judgeIds.length}</span>
+                          </div>
+                          {judgeIds.length ? (
+                            <div className="organizer-roster-grid">
+                              {judgeIds.map(judgeId => {
+                                const application = applications.find(
+                                  item => String(item.judge_id) === String(judgeId),
+                                );
+                                const invitation = invitations.find(item => (
+                                  item.slot_id === selectedSlot.id
+                                  && item.judge_id === String(judgeId)
+                                ));
+                                return (
+                                  <article className="organizer-judge-card assigned" key={`${collegium}-${judgeId}`}>
+                                    <button
+                                      type="button"
+                                      className="organizer-judge-profile"
+                                      disabled={!application}
+                                      onClick={() => application && navigate(
+                                        `/organizer/tournaments/${competitionId}/applications/${encodeURIComponent(application.id)}`,
+                                        {
+                                          state: {
+                                            application,
+                                            tournament,
+                                            returnTo: location.pathname,
+                                          },
+                                        },
+                                      )}
+                                    >
+                                      <b>ID участника: {judgeId}</b>
+                                      <small>
+                                        {application
+                                          ? `ID заявки: ${application.id}`
+                                          : 'Заявка не найдена'}
+                                      </small>
+                                      {invitation && (
+                                        <small>
+                                          Приглашение: {INVITATION_STATUS_LABELS[invitation.status]}
+                                        </small>
+                                      )}
+                                    </button>
+                                    {!isPast && !showManualBaseline && (
+                                      <button
+                                        type="button"
+                                        className="organizer-remove-judge"
+                                        aria-label={`Убрать судью ${judgeId}`}
+                                        onClick={() => removeJudge(judgeId, collegium)}
+                                      >
+                                        Убрать
+                                      </button>
+                                    )}
+                                    {!isPast && !showManualBaseline && invitation?.status === 'accepted' && (
+                                      <button
+                                        type="button"
+                                        className="organizer-remove-judge"
+                                        onClick={() => handleInvitationStatus(
+                                          selectedSlot.id,
+                                          { judge_id: String(judgeId) },
+                                          invitation.collegium,
+                                          'declined',
+                                        )}
+                                      >
+                                        Отказался
+                                      </button>
+                                    )}
+                                  </article>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <p className="organizer-empty-roster">Место свободно.</p>
+                          )}
+                        </div>
+                      ),
                     )}
                   </section>
 
-                  <section className="organizer-roster-section candidates">
+                  {!isPast && !showManualBaseline && <section className="organizer-roster-section candidates">
                     <div className="organizer-roster-heading">
                       <h3>Другие ответы судей</h3>
                       <span>{candidates.length}</span>
                     </div>
+                    <label className="organizer-collegium-select">
+                      Назначить в коллегию
+                      <select
+                        value={selectedManualRole}
+                        onChange={event => setManualCollegium(event.target.value)}
+                      >
+                        {manualRoles.map(role => (
+                          <option value={role} key={role}>
+                            {COLLEGIUM_LABELS[role]}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
                     <p className="organizer-candidate-hint">
                       Перед добавлением проверьте доступность и занятость в других слотах.
                     </p>
@@ -553,9 +1012,12 @@ export default function OrganizerDashboard() {
                               <button
                                 type="button"
                                 className="organizer-add-judge"
-                                onClick={() => assignJudge(application.judge_id)}
+                                onClick={() => assignJudge(
+                                  application.judge_id,
+                                  selectedManualRole,
+                                )}
                               >
-                                + Добавить
+                                + В {COLLEGIUM_LABELS[selectedManualRole]}
                               </button>
                             </article>
                           ))}
@@ -571,7 +1033,7 @@ export default function OrganizerDashboard() {
                         )}
                       </>
                     )}
-                  </section>
+                  </section>}
                   {scenario.notice && <p className="organizer-scenario-notice">{scenario.notice}</p>}
                 </>
               ) : (
@@ -580,7 +1042,7 @@ export default function OrganizerDashboard() {
                 </div>
               )}
 
-              <div className="organizer-workflow-actions">
+              {!isPast && <div className="organizer-workflow-actions">
                 <button
                   type="button"
                   className="organizer-dashboard-back"
@@ -595,7 +1057,7 @@ export default function OrganizerDashboard() {
                 >
                   {isSaving ? 'Сохраняем...' : 'Сохранить сценарий'}
                 </Button>
-              </div>
+              </div>}
             </section>
 
             <section className="organizer-panel organizer-assistant-panel">
@@ -642,53 +1104,27 @@ export default function OrganizerDashboard() {
                   ) : (
                     <>
                       <p className="organizer-ai-summary">
-                        Не хватает мест: {invitationRecommendations.needed_count}. В рейтинговом списке найдено кандидатов: {invitationRecommendations.candidate_pool_size}.
+                        Не хватает мест: {invitationRecommendations.needed_count}. Кандидатов для проверки: {invitationRecommendations.candidate_pool_size}.
                       </p>
-                      {invitationRecommendations.candidates.length ? (
-                        <div className="organizer-ai-invite-list">
-                          {invitationRecommendations.candidates.map(candidate => (
-                            <article key={candidate.judge_id}>
-                              <b>{candidate.judge_id}</b>
-                              <span>Средняя оценка: {candidate.average_rating}/3</span>
-                              <small>
-                                {Object.entries(candidate.ratings).map(([criterion, rating]) => (
-                                  <span key={criterion}>
-                                    {RATING_LABELS[criterion] || criterion}: {rating}
-                                  </span>
-                                ))}
-                              </small>
-                              <small>
-                                Нет заявки на этот турнир · занятость не указана · доступность нужно подтвердить · конфликт интересов не проверен
-                              </small>
-                            </article>
-                          ))}
-                        </div>
-                      ) : (
+                      {invitationRecommendations.candidate_pool_size === 0 && (
                         <p className="organizer-ai-summary">
                           В доступных оценках нет кандидатов для приглашения. ИИ не может распределить недостающих судей: дождитесь новых заявок или добавьте кандидата вручную.
                         </p>
                       )}
-                      {invitationRecommendations.more_candidates_available && (
-                        <p className="organizer-ai-summary">
-                          Показаны первые {invitationRecommendations.candidates.length} кандидата по средней оценке.
-                        </p>
-                      )}
-                      {invitationRecommendations.candidates.length > 0 && (
-                        <p className="organizer-ai-summary">
-                          Это кандидаты для приглашения, а не назначения. Перед распределением вручную проверьте доступность и конфликт интересов.
-                        </p>
-                      )}
-                      <details className="organizer-ai-invitation-template">
-                        <summary>Текст приглашения (черновик)</summary>
-                        <p>{invitationMessage}</p>
-                        <small>Данные для Telegram-ссылки отсутствуют; сообщение автоматически не отправляется.</small>
-                      </details>
+                      <p className="organizer-ai-summary">
+                        Кандидаты показаны отдельно по каждой коллегии в карточке выбранного слота; предложения нужно подтвердить вручную.
+                      </p>
                     </>
                   )}
                 </div>
               )}
+              {invitationsError && !isPast && (
+                <p className="organizer-ai-error" role="alert">
+                  Не удалось загрузить статусы приглашений: {invitationsError}
+                </p>
+              )}
 
-              {allocation && (() => {
+              {allocation && !isPast && (() => {
                 const proposedSlot = allocation.slots.find(
                   slot => slot.slot_id === activeSlotId,
                 );
@@ -697,10 +1133,20 @@ export default function OrganizerDashboard() {
                   <div className="organizer-ai-explanation">
                     <h4>Черновые рекомендации по составу</h4>
                     <p className="organizer-ai-summary">
-                      Учитываются доступность, отсутствие пересечений и баланс нагрузки относительно числа доступных слотов; рейтинги не используются.
+                      Учитываются доступность, клубные конфликты, отсутствие пересечений и оценки по коллегиям; нагрузка распределяется между подходящими судьями.
                       {' '}По заявкам доступны: {proposedSlot.available_candidate_count}.
-                      {' '}Слот: {proposedSlot.time}; статус: {proposedSlot.status === 'proposed' ? 'предложение укомплектовано' : 'нужна проверка'}.
+                      {' '}Слот: {proposedSlot.time}; статус: {SLOT_STATUS_LABELS[proposedSlot.status] || proposedSlot.status}.
                     </p>
+                    {proposedSlot.unrated_judge_ids?.length > 0 && (
+                      <p className="organizer-ai-summary">
+                        Нет оценки: {proposedSlot.unrated_judge_ids.join(', ')}.
+                      </p>
+                    )}
+                    {proposedSlot.excluded_by_conflict?.length > 0 && (
+                      <p className="organizer-ai-summary">
+                        Исключены по клубу: {proposedSlot.excluded_by_conflict.join(', ')}.
+                      </p>
+                    )}
                     {Object.entries(proposedSlot.panels).map(([panel, details]) => (
                       <div className="organizer-ai-summary" key={panel}>
                         <b>{details.title}</b>: {details.judge_ids.join(', ') || 'нет назначений'}
@@ -713,6 +1159,80 @@ export default function OrganizerDashboard() {
                               .map(candidate => `${candidate.judge_id} — ${candidate.reason}`)
                               .join(' ')}
                           </small>
+                        )}
+                        {proposedSlot.candidates?.[panel]?.length > 0 && (
+                          <ul className="organizer-slot-candidates">
+                            {proposedSlot.candidates[panel].map(candidate => (
+                              <li key={candidate.judge_id}>
+                                <div className="organizer-invite-candidate">
+                                  <b>{candidate.name || candidate.judge_id}</b>
+                                  <small>
+                                    {candidate.judge_id}
+                                    {' · '}
+                                    {candidate.rating === null
+                                      ? 'оценки нет'
+                                      : `${candidate.rating}/3`}
+                                    {' · '}
+                                    {candidate.reason}
+                                    {candidate.conflict_status === 'unknown'
+                                      ? ' · конфликт не проверен'
+                                      : ''}
+                                  </small>
+                                  {candidate.invitation_status && (
+                                    <small>
+                                      Статус: {INVITATION_STATUS_LABELS[candidate.invitation_status]}
+                                    </small>
+                                  )}
+                                  <details>
+                                    <summary>Текст приглашения</summary>
+                                    <textarea
+                                      readOnly
+                                      aria-label="Текст приглашения"
+                                      value={invitationMessage(
+                                        candidate,
+                                        tournament,
+                                        selectedSlot,
+                                        panel,
+                                      )}
+                                    />
+                                  </details>
+                                  {telegramUrl(candidate.telegram) && (
+                                    <a
+                                      href={telegramUrl(candidate.telegram)}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                    >
+                                      Открыть Telegram
+                                    </a>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => copyInvitation(candidate, selectedSlot, panel)}
+                                  >
+                                    Копировать текст
+                                  </button>
+                                  <div className="organizer-invite-actions">
+                                    {INVITATION_ACTIONS.map(([status, label]) => (
+                                      <button
+                                        type="button"
+                                        key={status}
+                                        disabled={isUpdatingInvitation}
+                                        aria-pressed={candidate.invitation_status === status}
+                                        onClick={() => handleInvitationStatus(
+                                          proposedSlot.slot_id,
+                                          candidate,
+                                          panel,
+                                          status,
+                                        )}
+                                      >
+                                        {label}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              </li>
+                            ))}
+                          </ul>
                         )}
                       </div>
                     ))}
@@ -727,6 +1247,80 @@ export default function OrganizerDashboard() {
                           .join(' ')}
                       </p>
                     )}
+                    {proposedSlot.candidates?.reserve?.length > 0 && (
+                      <ul className="organizer-slot-candidates">
+                        {proposedSlot.candidates.reserve.map(candidate => (
+                          <li key={candidate.judge_id}>
+                            <div className="organizer-invite-candidate">
+                              <b>{candidate.name || candidate.judge_id}</b>
+                              <small>
+                                {candidate.judge_id}
+                                {' · '}
+                                {candidate.rating === null
+                                  ? 'оценки нет'
+                                  : `${candidate.rating}/3`}
+                                {' · '}
+                                {candidate.reason}
+                                {candidate.conflict_status === 'unknown'
+                                  ? ' · конфликт не проверен'
+                                  : ''}
+                              </small>
+                              {candidate.invitation_status && (
+                                <small>
+                                  Статус: {INVITATION_STATUS_LABELS[candidate.invitation_status]}
+                                </small>
+                              )}
+                              <details>
+                                <summary>Текст приглашения</summary>
+                                <textarea
+                                  readOnly
+                                  aria-label="Текст приглашения"
+                                  value={invitationMessage(
+                                    candidate,
+                                    tournament,
+                                    selectedSlot,
+                                    'reserve',
+                                  )}
+                                />
+                              </details>
+                              {telegramUrl(candidate.telegram) && (
+                                <a
+                                  href={telegramUrl(candidate.telegram)}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  Открыть Telegram
+                                </a>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => copyInvitation(candidate, selectedSlot, 'reserve')}
+                              >
+                                Копировать текст
+                              </button>
+                              <div className="organizer-invite-actions">
+                                {INVITATION_ACTIONS.map(([status, label]) => (
+                                  <button
+                                    type="button"
+                                    key={status}
+                                    disabled={isUpdatingInvitation}
+                                    aria-pressed={candidate.invitation_status === status}
+                                    onClick={() => handleInvitationStatus(
+                                      proposedSlot.slot_id,
+                                      candidate,
+                                      'reserve',
+                                      status,
+                                    )}
+                                  >
+                                    {label}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                     <p className="organizer-ai-summary">
                       Сравнение с ручной расстановкой: совпадений — {proposedSlot.comparison?.retained_judge_ids?.length || 0};
                       {' '}новых кандидатов — {proposedSlot.comparison?.proposed_only_judge_ids?.length || 0};
@@ -736,7 +1330,7 @@ export default function OrganizerDashboard() {
                 );
               })()}
 
-              <div className="organizer-assistant-actions">
+              {!isPast && <div className="organizer-assistant-actions">
                 <Button
                   className="organizer-ai-button"
                   onClick={() => handleAllocate('analyze')}
@@ -751,9 +1345,9 @@ export default function OrganizerDashboard() {
                   disabled={loadingAnalysis || schedule.length === 0}
                 >
                   <RefreshCw size={16} className={loadingAnalysis ? 'animate-spin' : ''} />
-                  Всё расписание
+                  Распределить все
                 </Button>
-              </div>
+              </div>}
             </section>
           </main>
         </>

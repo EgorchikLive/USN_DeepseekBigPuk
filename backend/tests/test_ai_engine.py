@@ -60,15 +60,15 @@ LOCAL_TOURNAMENT_DATA = {
         "source_sheet": "Локальное расписание",
         "format": "Экспресс",
         "year": 2026,
-        "date": "13.06.2026",
-        "dates": ["13.06.2026"],
+        "date": "13.06.2099",
+        "dates": ["13.06.2099"],
         "problematic_slots": None,
         "applications": [],
         "schedule": [{
             "id": "tournament-01-slot-1",
             "time": "06:20–06:55",
             "phase": "Группа А",
-            "date": "13.06.2026",
+            "date": "13.06.2099",
             "match_count": 1,
             "match_numbers": ["1"],
             "judge_ids": [],
@@ -85,6 +85,10 @@ class LLMIntegrationTests(unittest.IsolatedAsyncioTestCase):
             patch(
                 "app.api.endpoints.ai_engine.get_tournament",
                 new=AsyncMock(return_value=TOURNAMENT_DATA["tournaments"][0]),
+            ),
+            patch(
+                "app.api.endpoints.ai_engine._invitation_records",
+                return_value=[],
             ),
             patch(
                 "app.api.endpoints.ai_engine.generate_allocation_analysis",
@@ -150,6 +154,10 @@ class LLMIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 new=AsyncMock(return_value=TOURNAMENT_DATA["tournaments"][0]),
             ),
             patch(
+                "app.api.endpoints.ai_engine._invitation_records",
+                return_value=[],
+            ),
+            patch(
                 "app.api.endpoints.ai_engine.get_judge_ratings",
                 new=AsyncMock(return_value={
                     "JUDGE_001": {"hiring": 1.0},
@@ -189,6 +197,9 @@ class LLMIntegrationTests(unittest.IsolatedAsyncioTestCase):
         with patch(
             "app.api.endpoints.ai_engine.get_tournament",
             new=AsyncMock(return_value=TOURNAMENT_DATA["tournaments"][0]),
+        ), patch(
+            "app.api.endpoints.ai_engine._invitation_records",
+            return_value=[],
         ):
             response = TestClient(app).post(
                 "/api/v1/allocation/propose",
@@ -201,6 +212,36 @@ class LLMIntegrationTests(unittest.IsolatedAsyncioTestCase):
             {"general": 5, "reserve": 1},
         )
         self.assertEqual(response.json()["summary"]["game_slot_count"], 2)
+
+    def test_past_tournament_rejects_allocation_and_decision_changes(self):
+        past_tournament = {
+            **TOURNAMENT_DATA["tournaments"][0],
+            "is_past": True,
+        }
+        with patch(
+            "app.api.endpoints.ai_engine.get_tournament",
+            new=AsyncMock(return_value=past_tournament),
+        ):
+            client = TestClient(app)
+            proposal = client.post(
+                "/api/v1/allocation/propose",
+                json={"tournament_id": "tournament-01"},
+            )
+            analysis = client.post(
+                "/api/v1/allocate",
+                json={"tournament_id": "tournament-01"},
+            )
+            decision = client.put(
+                "/api/v1/allocation/tournament-01/decisions",
+                json={"assignments": {}},
+            )
+
+        for response in (proposal, analysis, decision):
+            self.assertEqual(response.status_code, 409, response.text)
+            self.assertEqual(
+                response.json()["detail"],
+                "Турнир уже прошел, доступен только просмотр",
+            )
 
     def test_spreadsheet_fallback_saves_and_lists_local_voter_registration(self):
         test_engine = create_engine(
@@ -306,9 +347,26 @@ class LLMIntegrationTests(unittest.IsolatedAsyncioTestCase):
                     "/api/v1/allocation/tournament-01/decisions",
                     json={
                         "assignments": {
-                            "tournament-01-slot-1": ["JUDGE_001"],
+                            "tournament-01-slot-1": {
+                                "general": ["JUDGE_001"],
+                                "reserve": [],
+                            },
                         },
                         "allocation": {"slots": []},
+                    },
+                )
+                invalid = client.put(
+                    "/api/v1/allocation/tournament-01/decisions",
+                    json={
+                        "assignments": {
+                            "tournament-01-slot-1": {
+                                "general": [
+                                    f"JUDGE_{index:03}"
+                                    for index in range(1, 7)
+                                ],
+                                "reserve": [],
+                            },
+                        },
                     },
                 )
                 loaded = client.get(
@@ -319,18 +377,90 @@ class LLMIntegrationTests(unittest.IsolatedAsyncioTestCase):
             test_engine.dispose()
 
         self.assertEqual(response.status_code, 200)
+        self.assertEqual(invalid.status_code, 422)
         self.assertEqual(loaded.status_code, 200)
         self.assertEqual(
             loaded.json()["decision"]["assignments"],
-            {"tournament-01-slot-1": ["JUDGE_001"]},
+            {
+                "tournament-01-slot-1": {
+                    "general": ["JUDGE_001"],
+                    "reserve": [],
+                },
+            },
         )
         self.assertEqual(loaded.json()["decision"]["status"], "draft")
+
+    def test_accepted_invitation_persists_and_fills_proposed_slot(self):
+        test_engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(test_engine)
+        test_session = sessionmaker(bind=test_engine, expire_on_commit=False)
+
+        def override_get_db():
+            session = test_session()
+            try:
+                yield session
+            finally:
+                session.close()
+
+        app.dependency_overrides[get_db] = override_get_db
+        try:
+            with (
+                patch(
+                    "app.api.endpoints.ai_engine.get_tournament",
+                    new=AsyncMock(return_value=TOURNAMENT_DATA["tournaments"][0]),
+                ),
+                patch(
+                    "app.api.endpoints.ai_engine.get_judge_ratings",
+                    new=AsyncMock(return_value={}),
+                ),
+            ):
+                client = TestClient(app)
+                updated = client.put(
+                    "/api/v1/allocation/tournament-01/invitations",
+                    json={
+                        "slot_id": "tournament-01-slot-1",
+                        "judge_id": "JUDGE_002",
+                        "collegium": "general",
+                        "status": "accepted",
+                    },
+                )
+                loaded = client.get(
+                    "/api/v1/allocation/tournament-01/invitations",
+                )
+                proposal = client.post(
+                    "/api/v1/allocation/propose",
+                    json={"tournament_id": "tournament-01"},
+                )
+        finally:
+            app.dependency_overrides.pop(get_db, None)
+            test_engine.dispose()
+
+        self.assertEqual(updated.status_code, 200, updated.text)
+        self.assertEqual(updated.json()["invitation"]["status"], "accepted")
+        self.assertEqual(loaded.status_code, 200)
+        self.assertEqual(
+            loaded.json()["invitations"][0]["judge_id"],
+            "JUDGE_002",
+        )
+        self.assertEqual(proposal.status_code, 200, proposal.text)
+        self.assertIn(
+            "JUDGE_002",
+            proposal.json()["slots"][0]["panels"]["general"]["judge_ids"],
+        )
 
     def test_allocate_endpoint_reports_missing_llm_config(self):
         with (
             patch(
                 "app.api.endpoints.ai_engine.get_tournament",
                 new=AsyncMock(return_value=TOURNAMENT_DATA["tournaments"][0]),
+            ),
+            patch(
+                "app.api.endpoints.ai_engine._invitation_records",
+                return_value=[],
             ),
             patch(
                 "app.api.endpoints.ai_engine.generate_allocation_analysis",
@@ -673,26 +803,64 @@ class LLMIntegrationTests(unittest.IsolatedAsyncioTestCase):
                     "max_relative_load": 0.5,
                 },
                 "slots": [{
+                    "date": "13.06.2026",
                     "time": "06:20–06:55",
                     "phase": "Группа А",
-                    "available_candidate_count": 8,
-                    "required_judge_count": 5,
-                    "recommended_judge_count": 5,
-                    "shortage": 0,
-                    "reserve_filled": True,
+                    "panels": {
+                        "general": {
+                            "required": 5,
+                            "assigned": 5,
+                            "missing": 0,
+                            "candidate_count": 0,
+                        },
+                    },
+                    "reserve": {
+                        "required": 1,
+                        "filled": True,
+                        "missing": 0,
+                        "candidate_count": 0,
+                    },
+                    "missing_count": 0,
+                    "candidate_count": 0,
+                    "candidate_deficit": 0,
+                    "excluded_by_club_count": 0,
+                    "excluded_reason": "совпадение клуба с участником",
+                    "status": "green",
                 }],
                 "selected_slot": {
+                    "date": "13.06.2026",
                     "time": "06:20–06:55",
-                    "available_candidate_count": 8,
-                    "required_judge_count": 5,
-                    "recommended_judge_count": 5,
-                    "shortage": 0,
-                    "reserve_filled": True,
+                    "phase": "Группа А",
+                    "panels": {
+                        "general": {
+                            "required": 5,
+                            "assigned": 5,
+                            "missing": 0,
+                            "candidate_count": 0,
+                        },
+                    },
+                    "reserve": {
+                        "required": 1,
+                        "filled": True,
+                        "missing": 0,
+                        "candidate_count": 0,
+                    },
+                    "missing_count": 0,
+                    "candidate_count": 0,
+                    "candidate_deficit": 0,
+                    "excluded_by_club_count": 0,
+                    "excluded_reason": "совпадение клуба с участником",
+                    "status": "green",
                 },
                 "invitation_summary": {
                     "needed_count": 1,
                     "rated_candidate_count": 2,
                     "recommended_candidate_count": 2,
+                    "slot_status_counts": {
+                        "green": 1,
+                        "yellow": 0,
+                        "red": 0,
+                    },
                 },
             },
         )
@@ -700,7 +868,7 @@ class LLMIntegrationTests(unittest.IsolatedAsyncioTestCase):
         user_content = request_payload["messages"][1]["content"]
         recommendation_content = json.loads(user_content)["recommendations"]
         self.assertEqual(
-            recommendation_content["selected_slot"]["shortage"],
+            recommendation_content["selected_slot"]["missing_count"],
             0,
         )
         self.assertNotIn("rating_summary", user_content)
@@ -715,6 +883,7 @@ class LLMIntegrationTests(unittest.IsolatedAsyncioTestCase):
         system_prompt = request_payload["messages"][0]["content"]
         self.assertIn("конфликт", system_prompt)
         self.assertIn("вручную", system_prompt)
+        self.assertIn("3–5", system_prompt)
 
     async def test_reports_provider_errors(self):
         async def handler(_request):

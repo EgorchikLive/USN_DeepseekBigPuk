@@ -1,3 +1,4 @@
+from datetime import date, timedelta
 import unittest
 from unittest.mock import AsyncMock, patch
 
@@ -8,13 +9,14 @@ from app.services.usn_api import (
     USNAPI,
     USNAPISettings,
     _normalize_tournament,
+    _is_past,
     get_participant_by_email,
     participant_to_profile,
 )
 
 
 class USNAPIAdapterTests(unittest.TestCase):
-    def test_normalizes_competition_slots_and_voter_ids_without_profiles(self):
+    def test_normalizes_competition_slots_and_voter_profile(self):
         tournament = _normalize_tournament(
             {
                 "id": 101,
@@ -50,6 +52,11 @@ class USNAPIAdapterTests(unittest.TestCase):
                     "status": "pending",
                     "time_slot_id": 201,
                     "time_slot_ids": [201],
+                    "profile": {
+                        "first_name": "Анна",
+                        "last_name": "Иванова",
+                        "telegram": "@anna_judge",
+                    },
                 },
                 {
                     "id": 702,
@@ -75,6 +82,8 @@ class USNAPIAdapterTests(unittest.TestCase):
             [{"period": "13.06.2026", "answer": "06:20–06:55"}],
         )
         self.assertEqual(application["city"], "")
+        self.assertEqual(application["name"], "Иванова Анна")
+        self.assertEqual(application["telegram"], "@anna_judge")
         self.assertNotIn("ratings", tournament)
 
     def test_maps_external_profile_for_registration_form(self):
@@ -91,6 +100,13 @@ class USNAPIAdapterTests(unittest.TestCase):
         self.assertEqual(profile["full_name"], "Иванова Анна Сергеевна")
         self.assertEqual(profile["club"], "USN")
         self.assertEqual(profile["id"], 17)
+
+    def test_marks_tournament_past_only_after_its_last_day(self):
+        yesterday = (date.today() - timedelta(days=1)).strftime("%d.%m.%Y")
+        tomorrow = (date.today() + timedelta(days=1)).strftime("%d.%m.%Y")
+
+        self.assertTrue(_is_past([yesterday]))
+        self.assertFalse(_is_past([tomorrow]))
 
 
 class USNAPIRequestTests(unittest.IsolatedAsyncioTestCase):

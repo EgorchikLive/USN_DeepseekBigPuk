@@ -74,7 +74,11 @@ def _normalize_spreadsheet_tournament(
         }
         for index, slot in enumerate(tournament.get("schedule") or [], start=1)
     ]
-    normalized = {**tournament, "schedule": schedule}
+    normalized = {
+        **tournament,
+        "schedule": schedule,
+        "is_past": _is_past(tournament.get("dates")),
+    }
     if db is not None:
         normalized["applications"] = [
             *(tournament.get("applications") or []),
@@ -113,6 +117,8 @@ def _local_applications(
             "application_id": registration.id,
             "user_id": f"LOCAL_{registration.id}",
             "judge_id": f"LOCAL_{registration.id}",
+            "name": registration.full_name or "",
+            "telegram": "",
             "role": "voter",
             "status": registration.status,
             "city": registration.city or "",
@@ -223,6 +229,20 @@ def _date_label(value: Any) -> str | None:
         return None
 
 
+def _is_past(dates: list[str] | None) -> bool:
+    parsed_dates = []
+    for value in dates or []:
+        try:
+            if "." in value:
+                day, month, year = map(int, value.split("."))
+                parsed_dates.append(date(year, month, day))
+            else:
+                parsed_dates.append(date.fromisoformat(value[:10]))
+        except (AttributeError, TypeError, ValueError):
+            continue
+    return bool(parsed_dates) and max(parsed_dates) < date.today()
+
+
 def _time_label(value: Any) -> str:
     if not value:
         return ""
@@ -286,6 +306,25 @@ def _normalize_application(
         )
 
     selected_slot_ids = _application_slot_ids(application)
+    profile = application.get("profile")
+    if not isinstance(profile, dict):
+        profile = application.get("user")
+    if not isinstance(profile, dict):
+        profile = {}
+    profile_name = (
+        application.get("full_name")
+        or profile.get("full_name")
+        or " ".join(
+            str(profile.get(field) or "").strip()
+            for field in ("last_name", "first_name", "middle_name")
+        ).strip()
+    )
+    telegram = (
+        application.get("telegram")
+        or profile.get("telegram")
+        or profile.get("telegram_username")
+        or ""
+    )
     availability = [
         {
             "period": slot.get("date") or "",
@@ -301,6 +340,8 @@ def _normalize_application(
         "judge_id": str(user_id),
         "role": application.get("role"),
         "status": application.get("status"),
+        "name": str(profile_name or ""),
+        "telegram": str(telegram),
         "city": "",
         "club": "",
         "introduction": "",
@@ -339,6 +380,7 @@ def _normalize_tournament(
         "year": int(dates[0][-4:]) if dates else None,
         "date": dates[0] if dates else None,
         "dates": dates,
+        "is_past": _is_past(dates),
         "problematic_slots": None,
     }
 
@@ -403,6 +445,7 @@ async def list_tournaments(
                 "year": tournament["year"],
                 "date": tournament["date"],
                 "dates": tournament["dates"],
+                "is_past": tournament["is_past"],
                 "problematic_slots": tournament["problematic_slots"],
                 "schedule_slot_count": len(tournament["schedule"]),
                 "judge_application_count": len(tournament["applications"]),
@@ -471,6 +514,7 @@ async def list_tournaments(
             "year": int(dates[0][-4:]) if dates else None,
             "date": dates[0] if dates else None,
             "dates": dates,
+            "is_past": _is_past(dates),
             "problematic_slots": None,
             "schedule_slot_count": slot_count,
             "judge_application_count": application_count,
@@ -497,7 +541,9 @@ async def get_tournament(
                 status_code=404,
                 upstream_status_code=404,
             )
-        return _normalize_spreadsheet_tournament(tournament, db)
+        normalized = _normalize_spreadsheet_tournament(tournament, db)
+        normalized["judge_clubs"] = data.get("judge_clubs") or {}
+        return normalized
 
     try:
         external_id = int(tournament_id)

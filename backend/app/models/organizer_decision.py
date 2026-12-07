@@ -19,7 +19,10 @@ class OrganizerDecision(Base):
         default=lambda: str(uuid.uuid4()),
     )
     tournament_id: Mapped[str] = mapped_column(String(100), index=True)
-    assignments: Mapped[dict[str, list[str]]] = mapped_column(JSON, default=dict)
+    assignments: Mapped[dict[str, dict[str, list[str]]]] = mapped_column(
+        JSON,
+        default=dict,
+    )
     allocation: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     status: Mapped[str] = mapped_column(String(30), default="draft")
     updated_at: Mapped[datetime] = mapped_column(

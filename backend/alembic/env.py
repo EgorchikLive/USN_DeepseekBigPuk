@@ -7,7 +7,7 @@ from sqlalchemy import pool
 from dotenv import load_dotenv
 
 from alembic import context
-from app.models import organizer_decision, registration  # noqa: F401
+from app.models import invitation, organizer_decision, registration  # noqa: F401
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
