@@ -17,7 +17,7 @@ services:
     build: ./backend
     environment:
       DATABASE_URL: postgresql+psycopg2://usn_user:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in root .env}@db:5432/usn_db
-      USN_DATA_SOURCE: ${USN_DATA_SOURCE:-usn_api}
+      USN_DATA_SOURCE: spreadsheet
       USN_API_BASE_URL: ${USN_API_BASE_URL:-https://devcompetition.usnexpert.com/api}
       USN_API_USERNAME: ${USN_API_USERNAME:-}
       USN_API_PASSWORD: ${USN_API_PASSWORD:-}
