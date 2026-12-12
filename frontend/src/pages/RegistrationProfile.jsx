@@ -48,8 +48,8 @@ export default function RegistrationProfile() {
           )}
           <div className="profile-fields">
             <div className="field"><label>Email</label><input type="email" value={profile.email} onChange={updateField('email')} placeholder="укажите email" required /></div>
-            <div className="field"><label>Телефон</label><input type="tel" value={profile.phone} onChange={updateField('phone')} placeholder="+7 ___ ___ __ __" required /></div>
-            <div className="field"><label>ФИО</label><input type="text" value={profile.full_name} onChange={updateField('full_name')} placeholder="фамилия, имя, отчество" required /></div>
+            <div className="field"><label>Телефон</label><input type="tel" value={profile.phone} onChange={updateField('phone')} placeholder="+ код страны и номер, например +7 912 345-67-89" required /></div>
+            <div className="field"><label>Фамилия и имя</label><input type="text" value={profile.full_name} onChange={updateField('full_name')} placeholder="фамилия и имя" required /></div>
             <div className="field"><label>Компания</label><input type="text" value={profile.company} onChange={updateField('company')} placeholder="укажите название компании" /></div>
             <div className="field"><label>Клуб / школа</label><input type="text" value={profile.club} onChange={updateField('club')} placeholder="укажите клуб или школу" required /></div>
             <div className="field"><label>Должность</label><input type="text" value={profile.position} onChange={updateField('position')} placeholder="укажите вашу должность" /></div>

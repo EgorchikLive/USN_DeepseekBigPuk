@@ -5,25 +5,16 @@ export default function ApplicationSent() {
   const navigate = useNavigate();
   const location = useLocation();
   const isJudge = location.state?.role === 'judge';
-  const application = location.state?.application;
-  const isLocal = application?.storage_mode === 'local';
 
   return (
     <Layout title="USN">
       <div className="sent-page">
         <div className="sent-circle">✓</div>
-        <h1>Заявка отправлена</h1>
-        <div className="sent-pills">
-          <span>{isLocal ? 'Локальная база' : 'USN API'}</span>
-          {application?.id && <span>ID заявки: {application.id}</span>}
-          {application?.status && <span>Статус: {application.status}</span>}
-        </div>
+        <h1>Заявка принята</h1>
         <p className="sent-text">
-          {isLocal
-            ? 'Заявка сохранена на сервере, но пока не передана в USN API.'
-            : isJudge
-              ? 'Заявка и выбранные слоты отправлены во внешнюю систему турниров.'
-              : 'Заявка отправлена во внешнюю систему турниров.'}
+          {isJudge
+            ? 'Организатор рассмотрит заявку и выбранные слоты. Статус заявки можно посмотреть в разделе «Мои заявки».'
+            : 'Организатор рассмотрит заявку. Статус заявки можно посмотреть в разделе «Мои заявки».'}
         </p>
         <div className="sent-actions">
           <button className="primary-button" onClick={() => navigate('/tournaments')}>На главную</button>

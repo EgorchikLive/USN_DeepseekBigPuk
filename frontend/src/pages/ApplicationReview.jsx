@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import Layout from '../components/Layout';
-import apiClient from '../api/client';
 import { getSpreadsheetError } from '../api/spreadsheet';
+import { submitRegistration } from '../api/registration';
 
 export default function ApplicationReview() {
   const navigate = useNavigate();
@@ -21,29 +21,7 @@ export default function ApplicationReview() {
     setSubmitting(true);
     setError('');
     try {
-      const currentRole = state.role === 'judge'
-        ? 'Voter'
-        : state.role.charAt(0).toUpperCase() + state.role.slice(1);
-      const { data: application } = await apiClient.post('/registration/', {
-        competition_id: String(state.competitionId || tournament?.id || ''),
-        email: profile.email,
-        phone: profile.phone,
-        full_name: profile.full_name,
-        company: profile.company,
-        club: profile.club,
-        position: profile.position,
-        country: profile.country,
-        city: profile.city,
-        current_role: currentRole,
-        linked_participant_id: state.player || null,
-        combined: Boolean(state.combined),
-        time_slot_ids: state.role === 'judge'
-          ? (state.slots || []).map(slotId => {
-            const slot = tournament?.schedule?.find(item => item.id === slotId);
-            return Number(slot?.time_slot_id ?? slotId);
-          })
-          : [],
-      });
+      const application = await submitRegistration(state);
       navigate('/register/sent', {
         state: { ...state, roleLabel, application },
       });
@@ -82,19 +60,18 @@ export default function ApplicationReview() {
               )}
             </div>
             <div className="review-consents">
-              {[1, 2, 3].map(item => (
-                <label key={item}>
-                  <input type="checkbox" defaultChecked />
-                  <span>Согласие на обработку персональных данных<br />и фото-видеосъёмку на турнире</span>
-                </label>
-              ))}
+              <p style={{ margin: 0, fontSize: 13, lineHeight: 1.45, color: '#626e82' }}>
+                {state.consentsGiven
+                  ? 'Согласия на обработку данных и с правилами турнира даны на предыдущем шаге.'
+                  : 'Согласия не отмечены. Вернитесь к выбору роли и отметьте их.'}
+              </p>
             </div>
           </aside>
 
           <div className="review-form">
             <Field label="Email" value={profile.email} />
             <Field label="Телефон" value={profile.phone} />
-            <Field label="ФИО" value={profile.full_name} />
+            <Field label="Фамилия и имя" value={profile.full_name} />
             <Field label="Страна" value={profile.country} />
             <Field label="Город" value={profile.city} />
             <Field label="Компания" value={profile.company} />
@@ -118,7 +95,7 @@ export default function ApplicationReview() {
             {error && <p className="spreadsheet-state error" role="alert">{error}</p>}
             <button
               className="primary-button review-submit"
-              disabled={submitting}
+              disabled={submitting || !state.consentsGiven}
               onClick={submitApplication}
             >
               {submitting ? 'Отправляем...' : 'Сохранить / Отправить'}

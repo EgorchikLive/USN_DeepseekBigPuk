@@ -759,7 +759,7 @@ export default function OrganizerDashboard() {
 
               {tournament.problematic_slots && (
                 <details className="organizer-problem-note">
-                  <summary>Примечание турнира</summary>
+                  <summary>Заметки организатора из таблицы</summary>
                   <p>{tournament.problematic_slots}</p>
                 </details>
               )}

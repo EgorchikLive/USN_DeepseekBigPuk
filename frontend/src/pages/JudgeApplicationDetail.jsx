@@ -21,7 +21,19 @@ export default function JudgeApplicationDetail() {
     : loadedState.applicationId === applicationId
       ? loadedState.error
       : '';
-  const tournamentId = competitionId || application?.tournament_id;
+  const tournamentId = competitionId
+    || application?.tournament_id
+    || String(application?.id || '').match(/^(.*)-\d+-JUDGE_\d+$/i)?.[1];
+  const statusLabels = {
+    pending: 'На рассмотрении',
+    approved: 'Подтверждена',
+    confirmed: 'Подтверждена',
+    rejected: 'Отклонена',
+    declined: 'Отклонена',
+    reserve: 'В резерве',
+  };
+  const judgeName = application?.name || application?.full_name || '';
+  const judgeId = application?.judge_id || application?.user_id || '';
   const returnTo = location.state?.returnTo || (
     tournamentId
       ? `/organizer/tournaments/${tournamentId}/applications`
@@ -55,7 +67,7 @@ export default function JudgeApplicationDetail() {
   }, [applicationId, competitionId, location.state]);
 
   return (
-    <Layout title="USN · Ответ судьи">
+    <Layout title="USN · Заявка судьи">
       <div className="judge-detail-page">
         <button className="judge-detail-back" onClick={() => navigate(returnTo)}>
           ← К ответам
@@ -64,19 +76,45 @@ export default function JudgeApplicationDetail() {
         {error && <p className="spreadsheet-state error" role="alert">{error}</p>}
         {!loading && !error && application && (
           <>
-            <p className="judge-detail-tournament">
-              {application.tournament_title} · {application.tournament_format}
-              {application.tournament_dates?.length
-                ? ` · ${application.tournament_dates.join(' · ')}`
-                : ''}
+            {application.tournament_title && (
+              <p className="judge-detail-tournament">
+                {[application.tournament_title, application.tournament_format]
+                  .filter(Boolean)
+                  .join(' · ')}
+                {application.tournament_dates?.length
+                  ? ` · ${application.tournament_dates.join(' · ')}`
+                  : ''}
+              </p>
+            )}
+            <h1 style={{ margin: '8px 0 4px', fontSize: 22 }}>
+              Заявка судьи{judgeName ? `: ${judgeName}` : judgeId ? `: ${judgeId}` : ''}
+            </h1>
+            <p style={{ margin: '0 0 16px', fontSize: 13, color: '#626e82' }}>
+              Данные судьи и его доступность по слотам. Назначение в слоты делается в распределении турнира.
             </p>
+            {tournamentId && (
+              <button
+                className="primary-button"
+                style={{ width: 240, marginBottom: 20 }}
+                onClick={() => navigate(`/organizer/tournaments/${encodeURIComponent(tournamentId)}`)}
+              >
+                К распределению турнира
+              </button>
+            )}
             <div className="judge-detail-layout">
               <section className="judge-personal">
-                <h2>Данные заявки</h2>
-                <ReadOnlyField label="ID заявки" value={application.id} />
-                <ReadOnlyField label="ID участника" value={application.user_id} />
-                <ReadOnlyField label="Роль" value={application.role} />
-                <ReadOnlyField label="Статус" value={application.status} />
+                <h2>Данные судьи</h2>
+                <ReadOnlyField label="Фамилия и имя" value={judgeName} />
+                <ReadOnlyField label="ID судьи" value={judgeId} />
+                <ReadOnlyField label="Роль" value="Судья" />
+                <ReadOnlyField label="Город" value={application.city} />
+                <ReadOnlyField label="Клуб / школа" value={application.club} />
+                <ReadOnlyField label="Как представить участникам" value={application.introduction} />
+                <ReadOnlyField label="Telegram" value={application.telegram} />
+                <ReadOnlyField
+                  label="Статус заявки"
+                  value={statusLabels[String(application.status || '').toLowerCase()] || application.status}
+                />
               </section>
 
               <section className="judge-detail-slots">
@@ -101,10 +139,11 @@ export default function JudgeApplicationDetail() {
 }
 
 function ReadOnlyField({ label, value }) {
+  if (!value) return null;
   return (
     <div className="judge-field">
       <span>{label}</span>
-      <div className="judge-readonly-value">{value || 'Не указано в API'}</div>
+      <div className="judge-readonly-value">{value}</div>
     </div>
   );
 }

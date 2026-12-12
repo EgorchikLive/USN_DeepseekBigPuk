@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import Layout from '../components/Layout';
 import { fetchTournament, getSpreadsheetError } from '../api/spreadsheet';
+import { roleLabel, submitRegistration } from '../api/registration';
 
 export default function JudgeSlots() {
   const navigate = useNavigate();
@@ -38,6 +39,24 @@ export default function JudgeSlots() {
     () => tournament?.schedule || [],
     [tournament],
   );
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
+  const consentsGiven = Boolean(location.state?.consentsGiven);
+
+  const submit = async () => {
+    const nextState = { ...location.state, role: 'judge', tournament, slots: selected };
+    setSubmitting(true);
+    setSubmitError('');
+    try {
+      const application = await submitRegistration(nextState);
+      navigate('/register/sent', { state: { ...nextState, roleLabel: roleLabel('judge'), application } });
+    } catch (sendError) {
+      setSubmitError(getSpreadsheetError(sendError));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const toggle = slotId => {
     setSelected(current => current.includes(slotId)
       ? current.filter(item => item !== slotId)
@@ -90,19 +109,16 @@ export default function JudgeSlots() {
             </section>
           )}
         </div>
+        {!consentsGiven && (
+          <p className="spreadsheet-state error" role="alert">Вернитесь к выбору роли и отметьте согласия.</p>
+        )}
+        {submitError && <p className="spreadsheet-state error" role="alert">{submitError}</p>}
         <button
           className="primary-button slots-submit"
-          disabled={loading || Boolean(error) || selected.length < 1}
-          onClick={() => navigate('/register/review', {
-            state: {
-              ...location.state,
-              role: 'judge',
-              tournament,
-              slots: selected,
-            },
-          })}
+          disabled={loading || Boolean(error) || selected.length < 1 || !consentsGiven || submitting}
+          onClick={submit}
         >
-          Отправить заявку
+          {submitting ? 'Отправляем...' : 'Отправить заявку'}
         </button>
         {selected.length > 0 && (
           <p className="slots-note">Выбранные слоты будут записаны в заявку.</p>

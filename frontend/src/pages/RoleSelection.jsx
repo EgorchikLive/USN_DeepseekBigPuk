@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import Layout from '../components/Layout';
+import { getSpreadsheetError } from '../api/spreadsheet';
+import { roleLabel, submitRegistration } from '../api/registration';
 
 export default function RoleSelection() {
   const navigate = useNavigate();
@@ -11,6 +13,29 @@ export default function RoleSelection() {
   const [player, setPlayer] = useState('');
   const [teammate, setTeammate] = useState('');
   const [needTeammate, setNeedTeammate] = useState(false);
+  const [consentData, setConsentData] = useState(false);
+  const [consentRules, setConsentRules] = useState(false);
+  const consentsGiven = consentData && consentRules;
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
+  const handleContinue = async () => {
+    if (role === 'judge') {
+      navigate('/register/slots', { state: { ...location.state, role, consentsGiven } });
+      return;
+    }
+    const nextState = { ...location.state, role, combined, player, teammate, needTeammate, consentsGiven };
+    setSubmitting(true);
+    setError('');
+    try {
+      const application = await submitRegistration(nextState);
+      navigate('/register/sent', { state: { ...nextState, roleLabel: roleLabel(role), application } });
+    } catch (submitError) {
+      setError(getSpreadsheetError(submitError));
+    } finally {
+      setSubmitting(false);
+    }
+  };
   const tournament = location.state?.tournament;
   const isExpress = tournament?.format?.toLowerCase().includes('экспресс');
   const isTeam = tournament?.format?.toLowerCase().includes('команд');
@@ -53,13 +78,13 @@ export default function RoleSelection() {
           {(role === 'adviser' || combined) && (
             <div className="player-field">
               <label>Игрок:</label>
-              <input className="text-input" value={player} onChange={e => setPlayer(e.target.value)} placeholder="фамилия, имя, отчество" />
+              <input className="text-input" value={player} onChange={e => setPlayer(e.target.value)} placeholder="фамилия и имя" />
             </div>
           )}
           {isTeam && role === 'player' && (
             <div className="team-player-field">
               <label>Сокомандник:</label>
-              <input className="text-input" value={teammate} onChange={e => setTeammate(e.target.value)} placeholder="фамилия, имя, отчество" />
+              <input className="text-input" value={teammate} onChange={e => setTeammate(e.target.value)} placeholder="фамилия и имя" />
               <label className="team-checkbox">
                 <input type="checkbox" checked={needTeammate} onChange={e => setNeedTeammate(e.target.checked)} />
                 <span>хочу сокомандника</span>
@@ -67,20 +92,24 @@ export default function RoleSelection() {
             </div>
           )}
           <div className="consents">
-            {[1,2,3].map(i => (
-              <label className="consent" key={i}><input type="checkbox" defaultChecked /><span>Согласие на обработку персональных данных и фото-видеосъёмку на турнире</span></label>
-            ))}
+            <label className="consent">
+              <input type="checkbox" checked={consentData} onChange={e => setConsentData(e.target.checked)} />
+              <span>Согласен на обработку персональных данных и фото- и видеосъемку на турнире</span>
+            </label>
+            <label className="consent">
+              <input type="checkbox" checked={consentRules} onChange={e => setConsentRules(e.target.checked)} />
+              <span>Обязуюсь соблюдать правила турнира</span>
+            </label>
           </div>
+          {error && <p className="spreadsheet-state error" role="alert">{error}</p>}
           <button
             className="primary-button"
             style={{ width: '240px' }}
-            disabled={!role}
-            onClick={() => {
-              if (role === 'judge') navigate('/register/slots', { state: { ...location.state, role } });
-              else navigate('/register/review', { state: { ...location.state, role, combined, player, teammate, needTeammate } });
-            }}
+            disabled={!role || !consentsGiven || submitting}
+            title={!consentsGiven ? 'Отметьте оба согласия' : undefined}
+            onClick={handleContinue}
           >
-            Сохранить / Отправить
+            {role === 'judge' ? 'Далее: выбор слотов' : submitting ? 'Отправляем...' : 'Отправить заявку'}
           </button>
         </div>
       </div>

@@ -48,7 +48,7 @@ export default function OrganizerTournaments() {
                 </div>
                 {item.problematic_slots && (
                   <details className="organizer-tournament-note">
-                    <summary>Примечание турнира</summary>
+                    <summary>Заметки организатора из таблицы</summary>
                     <p>{item.problematic_slots}</p>
                   </details>
                 )}
